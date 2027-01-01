@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { TunnelEngine } from './core/engine.js'
 import { startStandaloneServer } from './server/standalone-server.js'
+import { buildAgentIntegrationBundle } from './api/integration-info.js'
 
 function parseArgs(argv) {
   const pos = []
@@ -29,9 +30,14 @@ function usage() {
 命令：
   status [--json]                                  查看隧道、映射、cloudflared 与授权状态
   list [--json]                                    列出全部 域名→端口 映射
+  detect [--json]                                  本地自动检测（cloudflared、cert.pem、本地隧道凭据、端口等，只读不改）
+  import-local --file <TunnelID>.json [--name 名称] [--apply] [--start] [--json]
+                                                   导入 ~/.cloudflared 下已有隧道凭据到隔离目录（可选导入 config.yml 规则）
+  agent-info [--json]                              输出给各家 Agent / CLI 的一键接入配置（MCP / Claude Code / Codex / 命令行示例）
   add --domain app.example.com --port 8080 [选项]    新增/更新域名到本地端口的映射并自动同步 CF
        [--tunnel <隧道ID或名称标识>] [--host 127.0.0.1] [--scheme http|https|tcp|ssh|rdp|smb]
-       [--new-tunnel <隧道名>] [--path ^/api] [--no-tls-verify] [--overwrite-dns] [--no-start]
+       [--new-tunnel <隧道名>] [--source auto|api|cert] [--path ^/api] [--no-tls-verify] [--overwrite-dns] [--no-start]
+       不传 --tunnel / --new-tunnel 时自动复用已有隧道；没有已有隧道时按 source 自动用已存 API Token 或本地 cert.pem 新建。
   remove --domain app.example.com [--tunnel <id>] [--remove-dns]
   apply <隧道profileId> [--overwrite-dns]           同步隧道 ingress 与 DNS
   start <隧道profileId> | stop <隧道profileId> | restart <隧道profileId>
@@ -43,7 +49,8 @@ function usage() {
   serve [--port 17890] [--data-dir <目录>] [--no-open]  启动本地网页管理台
 通用选项：
   --data-dir <目录>   指定数据目录（默认 ~/.cf-tunnel-studio，与 DSH 插件共享）
-  --json              以 JSON 输出结果
+  --json              以机器可读 JSON 输出结果（出错时 stderr 也输出 JSON 错误对象并以非零码退出，方便 Agent 解析）
+  --cloudflared-dir <目录>  指定本地 .cloudflared 目录（默认 ~/.cloudflared，用于自定义凭证位置）
 `
 }
 
@@ -67,7 +74,7 @@ async function main() {
     return // keep event loop alive via http server
   }
 
-  const engine = new TunnelEngine({ dataDir: flags['data-dir'] || undefined, surface: 'cli' })
+  const engine = new TunnelEngine({ dataDir: flags['data-dir'] || undefined, cloudflaredDir: flags['cloudflared-dir'] || undefined, surface: 'cli' })
   await engine.init({ autoStart: false, startWatchdog: false })
   let exitCode = 0
   try {
@@ -92,19 +99,68 @@ async function main() {
         result = (await engine.getSnapshot()).mappings.map(m => `${m.hostname}${m.path || ''} -> ${m.service} (${m.scheme}, ${m.enabled ? 'on' : 'off'}, local:${m.targetListening ? 'up' : 'down'}) [${m.tunnelName}]`)
         if (!flags.json) result = result.join('\n') || '暂无映射'
         break
+      case 'detect': {
+        const d = await engine.detectLocalEnvironment()
+        if (flags.json) result = d
+        else {
+          result = [
+            `cloudflared: ${d.binary.found ? `${d.binary.version} (${d.binary.path})` : '未找到'}`,
+            `本地目录: ${d.cloudflaredDir}`,
+            `本地 cert.pem: ${d.certPem.found ? `${d.certPem.path}${d.certPem.expired ? '（已过期）' : '（可用于免 API Token 建隧道与配 DNS）'}` : '未找到'}`,
+            `已有隧道凭据 JSON: ${d.credentialFiles.length} 个（未导入 ${d.credentialFiles.filter(c => !c.alreadyImported).length} 个）`,
+            ...d.credentialFiles.map(c => `  ${c.file} -> tunnelId=${c.tunnelId}${c.configRuleCount ? `，config.yml 规则 ${c.configRuleCount} 条` : ''}${c.alreadyImported ? ' [已导入]' : ''}`),
+            `config.yml: ${d.configFile.found ? `${d.configFile.ruleCount} 条域名规则（只读，不修改）` : '无'}`,
+            `环境变量 Token: CLOUDFLARE_API_TOKEN=${d.envTokens.cloudflareApiToken ? '已设置' : '未设置'}，TUNNEL_TOKEN=${d.envTokens.tunnelToken ? '已设置' : '未设置'}`,
+            `推荐路径: ${d.hint}`,
+          ].join('\n')
+        }
+        break
+      }
+      case 'import-local': {
+        const file = flags.file || pos[1]
+        if (!file) throw new Error('用法：import-local --file <TunnelID>.json [--name <名称>] [--with-config=false] [--apply] [--start] [--json]')
+        result = await engine.importLocalCredential({
+          credentialFile: file,
+          name: flags.name || '',
+          withConfig: flags['with-config'] !== 'false' && flags['no-config'] !== true,
+          apply: Boolean(flags.apply),
+          start: Boolean(flags.start),
+        })
+        if (!flags.json) {
+          const p = result.profile
+          result = [
+            result.alreadyImported ? `该隧道已在本软件中：「${p.name}」（未重复导入）` : `已导入隧道「${p.name}」（${p.tunnelId}）`,
+            `导入映射数：${result.importedCount || 0}（仅复制凭据到本软件数据目录，未改动 ~/.cloudflared）`,
+            ...(result.warnings || []).map(w => `提示：${w}`),
+          ].join('\n')
+        }
+        break
+      }
+      case 'agent-info': {
+        result = buildAgentIntegrationBundle({ dataDir: engine.dataDir })
+        if (!flags.json) result = `MCP 配置（通用 mcpServers JSON）：\n${result.mcp.genericJson}\n\nClaude Code 一键添加：\n${result.mcp.claudeAddCmd}\n\nCodex config.toml：\n${result.mcp.codexToml}\n\nCLI 示例（加 --json 给 Agent 解析）：\n${result.cli.examples.join('\n')}\n`
+        break
+      }
       case 'add': {
         const domain = flags.domain || pos[1]
         const port = Number(flags.port || pos[2])
         if (!domain || !port) throw new Error('用法：add --domain <域名> --port <端口> [--tunnel <id>] [--new-tunnel <名称>]')
         let tunnelRef = flags.tunnel || ''
+        let autoCreated = null
         if (!tunnelRef && flags['new-tunnel']) {
-          const created = await engine.createTunnel({ source: flags.token ? 'token' : 'new', name: flags['new-tunnel'], tunnelToken: flags.token || '', start: false, apply: false })
+          const created = await engine.createTunnel({ source: flags.token ? 'token' : (flags.source || 'auto'), name: flags['new-tunnel'], tunnelToken: flags.token || '', start: false, apply: false })
           tunnelRef = created.profile.id
+          autoCreated = { id: created.profile.id, name: created.profile.name, tunnelId: created.profile.tunnelId, authMethod: created.authMethod || 'api' }
         }
         if (!tunnelRef) {
-          const profiles = engine.store.getState().tunnels
-          if (profiles.length === 1) tunnelRef = profiles[0].id
-          else throw new Error('存在多条或未配置隧道，请用 --tunnel <id> 指定或 --new-tunnel <名称> 新建')
+          const profiles = engine.store.getState().tunnels.filter(t => !t.deleting)
+          if (profiles.length >= 1) tunnelRef = (profiles.find(p => p.desiredRunning) || profiles[0]).id
+          else {
+            const autoName = `${String(domain).split('.')[0].replace(/[^a-z0-9-]/gi, '-')}-tunnel`
+            const created = await engine.createTunnel({ source: flags.source || 'auto', name: autoName, start: false, apply: false })
+            tunnelRef = created.profile.id
+            autoCreated = { id: created.profile.id, name: created.profile.name, tunnelId: created.profile.tunnelId, authMethod: created.authMethod || 'api' }
+          }
         }
         result = await engine.upsertMapping({
           tunnelId: tunnelRef,
@@ -115,6 +171,7 @@ async function main() {
           path: flags.path || '',
           noTLSVerify: Boolean(flags['no-tls-verify']),
         }, { overwriteDns: Boolean(flags['overwrite-dns']), apply: true, startIfStopped: !flags['no-start'] })
+        if (autoCreated && result && typeof result === 'object') result = { ...result, autoCreatedTunnel: autoCreated }
         break
       }
       case 'remove': {
@@ -174,7 +231,8 @@ async function main() {
     process.stdout.write(text)
   } catch (error) {
     exitCode = 1
-    process.stderr.write(`错误：${error?.message || String(error)}\n`)
+    if (flags.json) process.stderr.write(`${JSON.stringify({ ok: false, error: String(error?.message || error) })}\n`)
+    else process.stderr.write(`错误：${error?.message || String(error)}\n`)
   } finally {
     await engine.dispose({ keepTunnels: true })
   }

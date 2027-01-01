@@ -22,7 +22,9 @@ pnpm add cft-studio-dsh
 - **Settings → CF Tunnel Studio（端口穿透）**
 - Bundle detail page **Settings** section
 - Slash command `/cf-tunnel-studio` (`status`, `list`, `add app.example.com 8080`, `quick 3000`, …)
-- Least-privilege agent tool `cf_tunnel_studio` (secrets never enter model context)
+- Least-privilege agent tool `cf_tunnel_studio` — now with `detect_local` and `import_local`, plus `create_tunnel` `source: auto | api | cert` (secrets never enter model context).
+- **Built-in MCP stdio server**: `mcp-server.mjs` in the package root (also exported as `cft-studio-dsh/mcp`). External Agents (Claude Code, Codex, Cursor, etc.) use their own models to configure tunnels via MCP or CLI `--json` — no built-in LLM calls. Copy ready-made configs from **Settings → CF Tunnel Studio → 设置与诊断**.
+- **Local auto-detection & existing credentials**: create tunnels with local `cert.pem` without an API Token (never overwrites conflicting DNS by default), or import `~/.cloudflared/<TunnelID>.json` into the isolated data directory without modifying source files.
 
 ## Companion plugin & quick navigation (DSH Tunnel Console)
 

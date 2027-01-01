@@ -71,6 +71,14 @@
   - `verify-ui.mjs` 全链路（独立浏览器 + Host/Client 沙箱）`PASS`；`npm test` 全过。
   - 本机 DSH 对 `include:cf-tunnel-studio` 执行完整停用→启用后，5 个槽位全部 `active: true`；通过 UIA 后台实际打开设置弹窗，左侧导航出现「CF Tunnel Studio（端口穿透）」，点选后完整渲染管理台正文与「宿主集成正常」提示（真实 Host HTTP + owner 鉴权 200），关闭弹窗后复查仍 `active: true`。
 
+## 附：本地自动检测、已有凭证与标准 MCP Server 验证（2027-01-01 追加）
+
+按用户要求新增「本地自动检测 + 复用本地已有凭证 + 供各家外部 Agent/CLI 一键操作配置」能力（**明确不内置 AI / 不调用大模型接口**）：
+- **本地自动检测（`src/core/autodetect.js` + `engine.detectLocalEnvironment`）**：只读扫描 `cloudflared` 二进制、`cert.pem`（仅读 X509 有效期元数据，不碰私钥块）、`~/.cloudflared/<UUID>.json` 隧道凭据元数据、`config.yml` 域名规则摘要及环境变量 Token 存在性布尔值。测试断言输出不含 `TunnelSecret`、不含私钥哨兵字符串、不含环境变量 Token 明文，且源目录所有文件 SHA256 前后完全一致。
+- **本地凭证模式**：`createTunnel` 支持 `source: 'cert' / 'auto'`（`cloudflared tunnel --origincert ... create --credentials-file <隔离目录>/credentials.json -o json`）；无 API Token 时 `applyTunnelProfile` 自动回退 `route dns` 用 `cert.pem` 配 CNAME（默认绝不传 `--overwrite-dns`）。`importLocalCredential` 仅允许 `~/.cloudflared` 直接子目录下 UUID 命名 `.json` 文件（拦截带分隔符的越界路径与任意 `.json` 文件），默认 `apply=false, start=false`，幂等，兼容 UTF-8 BOM。
+- **MCP / CLI / DSH 工具接入**：新增标准 MCP stdio 服务 `src/mcp-server.mjs`（JSON-RPC 2.0 按行分隔，stdout 纯协议帧；16 个零密钥工具），随包打包进插件根目录与独立软件 `app/src/mcp-server.mjs`；新增 CLI `detect` / `import-local` / `agent-info` 与 `add` 自动选/建隧道、`--json` 错误 JSON 输出；DSH 工具新增 `detect_local` / `import_local`。
+- **验证结果**：`npm test` 扩展为 **75 / 75 全部通过**（新增 `tests/local-detect-mcp.test.mjs` 7 组测试，含真实 MCP stdio 子进程通信与干净退出、CLI 子进程 `--json` 解析、DNS 冲突负向测试）；`verify-ui.mjs` 全链路新增 DSH `detect_local`/`import_local` 与界面「本地自动检测」「Agent/CLI 一键接入」卡片断言，`UI_BROWSER_VERIFICATION=PASS`、0 未捕获异常；`verify-tray.mjs` 托盘 EXE 回归通过。
+
 ## 附：截图文件（已随发行包收录于 release/screenshots/）
 - `standalone-mappings-light.png`：独立软件浅色主题「域名端口映射」主界面
 - `standalone-tunnels.png`：隧道管理列表与配置预览

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
+import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import {
@@ -32,8 +33,16 @@ import {
 } from './validation.js'
 import { parseCloudflaredConfig, renderCloudflaredConfig } from './yaml-config.js'
 import {
+  inspectOriginCert,
+  parseLocalCredentialText,
+  readLocalCredentialSafe,
+  resolveCloudflaredDir,
+  scanLocalCloudflared,
+} from './autodetect.js'
+import {
   canonicalJson,
   deepClone,
+  execFileAsync,
   makeId,
   nowIso,
   readJsonFileSync,
@@ -61,6 +70,10 @@ function sanitizeCloudflareTunnelName(value) {
   return clean || `cfts-${Date.now().toString(36)}`
 }
 
+function UUID_LIKE(v) {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(v || ''))
+}
+
 function safeUrlParse(service) {
   try {
     const u = new URL(service)
@@ -73,6 +86,7 @@ function safeUrlParse(service) {
 export class TunnelEngine {
   constructor({
     dataDir = DEFAULT_DATA_DIR,
+    cloudflaredDir = '',
     credentialAdapter = null,
     fetchImpl = null,
     surface = 'standalone',
@@ -81,6 +95,7 @@ export class TunnelEngine {
     autostartLaunch = {},
   } = {}) {
     this.dataDir = resolve(String(dataDir || DEFAULT_DATA_DIR))
+    this.cloudflaredDir = cloudflaredDir ? resolve(String(cloudflaredDir)) : ''
     this.surface = surface
     this.fetchImpl = fetchImpl || globalThis.fetch
     this.autostartAppId = autostartAppId
@@ -411,6 +426,357 @@ export class TunnelEngine {
     await this.secrets.set(`tunnel-token:${profileId}`, tokenText)
   }
 
+  // ---------- Local auto-detection & existing local credentials (no built-in AI) ----------
+  _cloudflaredDir(override = '') {
+    return resolveCloudflaredDir(override || this.cloudflaredDir || '')
+  }
+
+  resolveOriginCertPath(profile = null, override = '') {
+    const explicit = String(override || profile?.originCertPath || '').trim()
+    const candidates = [
+      explicit,
+      process.env.TUNNEL_ORIGIN_CERT || '',
+      join(this._cloudflaredDir(), 'cert.pem'),
+    ].filter(Boolean)
+    for (const c of candidates) {
+      try { if (fs.existsSync(c) && fs.statSync(c).isFile()) return c } catch {}
+    }
+    return ''
+  }
+
+  /**
+   * Read-only scan of local cloudflared binary, cert.pem certificate, ~/.cloudflared/*.json
+   * tunnel credentials, ~/.cloudflared/config.yml rules and local listening ports.
+   * Never returns TunnelSecret / private keys / token values.
+   */
+  async detectLocalEnvironment(params = {}) {
+    const state = this.store.getState()
+    const dir = this._cloudflaredDir(params.cloudflaredDir)
+    const localScan = scanLocalCloudflared(dir, { ourTunnels: state.tunnels })
+    const auth = await this.getAuthSummary()
+    const bin = this.getBinaryInfo()
+    const certUsable = Boolean(localScan.certPem.found && !localScan.certPem.expired)
+    const canCreateViaCert = certUsable && Boolean(bin.found)
+    let ports = []
+    try { ports = (await this.discoverPorts()).ports.slice(0, 40) } catch {}
+    const preferredSource = auth.configured ? 'api' : (canCreateViaCert ? 'cert' : (localScan.credentialFiles.length ? 'local-credential' : 'none'))
+    const hint = auth.configured
+      ? `已配置 Cloudflare API Token（来源 ${auth.source}），可一键创建隧道与同步 DNS。`
+      : canCreateViaCert
+        ? `检测到本地 cert.pem 证书（${localScan.certPem.path}），无需 API Token 即可通过 cloudflared 新建隧道并配置 DNS（仅对证书授权时选择的 Zone 生效）。`
+        : localScan.credentialFiles.length
+          ? `未检测到 API Token 或 cert.pem，但发现 ${localScan.credentialFiles.length} 个本地隧道凭据文件，可导入后直接运行本地隧道（DNS 需手动或补 Token）。`
+          : '未检测到本地 API Token、cert.pem 或隧道凭据；可导入 Tunnel Token、配置 API Token，或使用免登录临时快速隧道。'
+    return {
+      binary: bin,
+      cloudflaredDir: dir,
+      exists: localScan.exists,
+      certPem: { ...localScan.certPem, usable: certUsable },
+      credentialFiles: localScan.credentialFiles,
+      skippedInvalid: localScan.skippedInvalid,
+      configFile: localScan.configFile,
+      envTokens: {
+        cloudflareApiToken: Boolean(String(process.env.CLOUDFLARE_API_TOKEN || process.env.CF_API_TOKEN || '').trim()),
+        tunnelToken: Boolean(String(process.env.TUNNEL_TOKEN || '').trim()),
+      },
+      auth,
+      localTunnels: state.tunnels.map(t => ({
+        id: t.id, name: t.name, tunnelId: t.tunnelId, mode: t.mode, cloudflareName: t.cloudflareName,
+      })),
+      ports,
+      capabilities: {
+        canCreateViaApiToken: Boolean(auth.configured),
+        canCreateViaCertPem: canCreateViaCert,
+        canImportLocalCredential: localScan.credentialFiles.some(c => !c.alreadyImported),
+        hasUnimportedCredentials: localScan.credentialFiles.some(c => !c.alreadyImported),
+      },
+      preferredNewTunnelSource: preferredSource,
+      hint,
+    }
+  }
+
+  async _createLocalCertTunnel(params = {}) {
+    const settings = this.store.getSettings()
+    const protocol = validateProtocol(params.protocol, settings.protocol || 'http2')
+    const logLevel = validateLogLevel(params.logLevel, 'info')
+    const edgeIpVersion = validateEdgeIpVersion(params.edgeIpVersion, 'auto')
+    const autoStart = params.autoStart !== undefined ? Boolean(params.autoStart) : true
+    const autoRestart = params.autoRestart !== undefined ? Boolean(params.autoRestart) : settings.autoRestart !== false
+
+    const certInfo = inspectOriginCert(this._cloudflaredDir(), params.originCertPath || '')
+    if (!certInfo.found) throw new Error('未找到本地 cert.pem 证书。请先运行 cloudflared tunnel login 完成本地登录，或在「Cloudflare 授权」配置 API Token。')
+    if (certInfo.expired) throw new Error(`本地 cert.pem 证书已于 ${certInfo.validTo} 过期，请重新运行 cloudflared tunnel login，或改用 API Token。`)
+    const bin = this.getBinaryInfo()
+    if (!bin.found) throw new Error('未找到可用的 cloudflared 可执行文件，请先点击「一键安装 cloudflared」。')
+
+    const cloudflareName = sanitizeCloudflareTunnelName(params.cloudflareName || params.name || `cfts-local-${Date.now().toString(36)}`)
+    const profileId = makeId('tun')
+    const runtimeDir = this.runtimeDirForProfile(profileId)
+    fs.mkdirSync(runtimeDir, { recursive: true })
+    const targetCredFile = join(runtimeDir, 'credentials.json')
+    const isolatedConfigForCmd = join(runtimeDir, 'bootstrap-command.yml')
+    const args = [
+      'tunnel', '--origincert', certInfo.path, '--config', isolatedConfigForCmd, '--no-autoupdate',
+      'create', '--credentials-file', targetCredFile, '--output', 'json', cloudflareName,
+    ]
+    let res
+    try {
+      res = await execFileAsync(bin.path, args, { timeoutMs: 60000, allowNonZero: true, maxOutput: 2 * 1024 * 1024 })
+    } catch (error) {
+      throw new Error(`执行 cloudflared tunnel create 异常：${scrubSecrets(error?.message || error)}`)
+    }
+    const combinedOut = `${res.stdout || ''}\n${res.stderr || ''}`.trim()
+    if (res.code !== 0) {
+      const friendly = /login|cert\.pem|certificate/i.test(combinedOut)
+        ? `${combinedOut}\n提示：本地证书鉴权失败，可重新运行 cloudflared tunnel login 或改用 API Token。`
+        : combinedOut || `cloudflared tunnel create 退出码 ${res.code}`
+      throw new Error(scrubSecrets(friendly).slice(0, 1200))
+    }
+
+    // Read credentials JSON written by cloudflared (preferring --credentials-file, falling back to default ~/.cloudflared/<id>.json read-only).
+    let parsed = null
+    if (fs.existsSync(targetCredFile)) {
+      try { parsed = parseLocalCredentialText(fs.readFileSync(targetCredFile, 'utf8')) } catch {}
+    }
+    const jsonMatch = /\{[\s\S]*\}/.exec(combinedOut)
+    const idFromText = (jsonMatch ? (() => { try { return String(JSON.parse(jsonMatch[0]).id || '') } catch { return '' } })() : '') || (/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.exec(combinedOut)?.[0] || '')
+    if (!parsed && idFromText) {
+      const fallbackDefaultFile = join(this._cloudflaredDir(), `${idFromText}.json`)
+      if (fs.existsSync(fallbackDefaultFile)) {
+        try { parsed = parseLocalCredentialText(fs.readFileSync(fallbackDefaultFile, 'utf8')) } catch {}
+      }
+    }
+    if (!parsed || !UUID_LIKE(parsed.tunnelId)) {
+      throw new Error(`cloudflared 返回成功但未在 ${targetCredFile} 生成有效凭据 JSON：${scrubSecrets(combinedOut).slice(0, 400)}`)
+    }
+
+    const credentialsFile = await this.writeCredentialsFile(profileId, {
+      accountId: parsed.accountId || params.accountId || '',
+      tunnelId: parsed.tunnelId,
+      tunnelName: cloudflareName,
+      secretB64: parsed.secretB64,
+    })
+    const profile = {
+      id: profileId,
+      name: String(params.name || cloudflareName).trim() || cloudflareName,
+      mode: 'local',
+      configSrc: 'local',
+      dnsMethod: 'cert',
+      authSource: 'cert-pem',
+      accountId: parsed.accountId || '',
+      tunnelId: parsed.tunnelId,
+      cloudflareName,
+      credentialsFile,
+      originCertPath: certInfo.path,
+      protocol,
+      logLevel,
+      edgeIpVersion,
+      metricsPort: 0,
+      autoStart,
+      autoRestart,
+      cloudflaredPath: '',
+      customIngress: normalizeCustomIngress(params.customIngress || []),
+      appliedHostnames: [],
+      desiredRunning: false,
+      createdAt: nowIso(),
+      updatedAt: nowIso(),
+    }
+    try {
+      await this.store.mutate(draft => {
+        if (draft.tunnels.some(t => t.tunnelId === profile.tunnelId)) throw new Error('该 Cloudflare 隧道已在本地列表中')
+        draft.tunnels.push(profile)
+        return true
+      })
+    } catch (error) {
+      try { fs.rmSync(runtimeDir, { recursive: true, force: true }) } catch {}
+      throw error
+    }
+
+    let mappingResult = null
+    const initialDomain = params.hostname || params.domain
+    const initialPort = params.targetPort || params.port
+    if (initialDomain && initialPort) {
+      try {
+        mappingResult = await this.upsertMapping({
+          tunnelId: profileId,
+          hostname: initialDomain,
+          targetPort: Number(initialPort),
+          targetHost: params.targetHost || '127.0.0.1',
+          scheme: params.scheme || 'http',
+          label: params.label || '',
+          path: params.path || '',
+          noTLSVerify: Boolean(params.noTLSVerify),
+        }, { overwriteDns: Boolean(params.overwriteDns), apply: false })
+      } catch (error) {
+        await this.store.mutate(draft => { draft.tunnels = draft.tunnels.filter(t => t.id !== profileId); return true })
+        try { fs.rmSync(runtimeDir, { recursive: true, force: true }) } catch {}
+        throw error
+      }
+    }
+
+    let applyResult = null
+    let applyError = ''
+    if (mappingResult || params.apply === true) {
+      try { applyResult = await this.applyTunnelProfile(profileId, { overwriteDns: Boolean(params.overwriteDns) }) } catch (error) { applyError = scrubSecrets(error.message) }
+    }
+
+    let startResult = null
+    let startError = ''
+    if (params.start !== false && (mappingResult || params.autoStartOnCreate)) {
+      try { startResult = await this.startTunnel({ id: profileId }) } catch (error) { startError = scrubSecrets(error.message) }
+    }
+    return {
+      profile: this.getSafeProfile(profileId),
+      mapping: mappingResult?.mapping || null,
+      apply: applyResult,
+      applyError,
+      start: startResult,
+      startError,
+      authMethod: 'cert-pem',
+      warnings: ['已通过本地 cert.pem 证书创建隧道并配置 DNS（未修改 ~/.cloudflared/config.yml）。'],
+    }
+  }
+
+  /**
+   * Import an existing local ~/.cloudflared/<TunnelID>.json credential file into our isolated data dir.
+   * Never modifies or deletes the source file. Idempotent when tunnelId already exists locally.
+   * Defaults to apply=false, start=false so importing is non-disruptive.
+   */
+  async importLocalCredential(params = {}, context = {}) {
+    const dir = this._cloudflaredDir(params.cloudflaredDir)
+    const { file, parsed } = readLocalCredentialSafe(dir, params.credentialFile || params.file || params.candidateFile)
+    void context
+    const existing = this.store.getState().tunnels.find(t => t.tunnelId === parsed.tunnelId)
+    if (existing) {
+      return {
+        alreadyImported: true,
+        profile: this.publicProfile(existing),
+        importedMappings: [],
+        importedCount: 0,
+        warnings: [`该隧道（${parsed.tunnelId}）已在本软件列表中：「${existing.name}」，未重复导入`],
+      }
+    }
+
+    const settings = this.store.getSettings()
+    const protocol = validateProtocol(params.protocol, settings.protocol || 'http2')
+    const profileId = makeId('tun')
+    const runtimeDir = this.runtimeDirForProfile(profileId)
+    const credentialsFile = await this.writeCredentialsFile(profileId, {
+      accountId: parsed.accountId || '',
+      tunnelId: parsed.tunnelId,
+      tunnelName: params.name || parsed.tunnelName || `local-${parsed.tunnelId.slice(0, 8)}`,
+      secretB64: parsed.secretB64,
+    })
+
+    const warnings = []
+    let importedCustom = []
+    let candidateMappings = []
+    if (params.withConfig !== false) {
+      try {
+        const cfgPath = join(dir, 'config.yml')
+        if (fs.existsSync(cfgPath)) {
+          const cfg = parseCloudflaredConfig(fs.readFileSync(cfgPath, 'utf8'))
+          const ref = String(cfg.tunnel || '').trim()
+          if (!ref || ref === parsed.tunnelId || (parsed.tunnelName && ref === parsed.tunnelName)) {
+            for (const r of Array.isArray(cfg.ingress) ? cfg.ingress : []) {
+              if (!r || typeof r !== 'object' || !r.service || String(r.service).startsWith('http_status:')) continue
+              if (!r.hostname) {
+                importedCustom.push({ service: r.service, originRequest: r.originRequest || undefined })
+                continue
+              }
+              let parsedUrl = null
+              try { parsedUrl = new URL(String(r.service)) } catch { warnings.push(`跳过无法解析的本地源站规则：${r.hostname}`); continue }
+              const scheme = String(parsedUrl.protocol || '').replace(':', '').toLowerCase()
+              const port = Number(parsedUrl.port || (scheme === 'https' ? 443 : 80))
+              if (!['http', 'https', 'tcp', 'ssh', 'rdp', 'smb'].includes(scheme) || !port) {
+                importedCustom.push({ hostname: r.hostname, ...(r.path ? { path: r.path } : {}), service: String(r.service) })
+                continue
+              }
+              candidateMappings.push({
+                tunnelId: profileId,
+                hostname: String(r.hostname),
+                path: r.path ? String(r.path) : '',
+                scheme,
+                targetHost: parsedUrl.hostname || '127.0.0.1',
+                targetPort: port,
+                noTLSVerify: Boolean(r.noTLSVerify),
+                enabled: true,
+                label: '从本机 config.yml 导入',
+              })
+            }
+          }
+        }
+      } catch (error) {
+        warnings.push(`读取本机 config.yml 导入规则失败（凭据已正常导入）：${scrubSecrets(error.message)}`)
+      }
+    }
+
+    const profile = {
+      id: profileId,
+      name: String(params.name || parsed.tunnelName || `local-${parsed.tunnelId.slice(0, 8)}`).trim().slice(0, 80),
+      mode: 'local',
+      configSrc: 'local',
+      dnsMethod: params.dnsMethod === 'cert' ? 'cert' : '',
+      authSource: 'local-credential-file',
+      accountId: parsed.accountId || '',
+      tunnelId: parsed.tunnelId,
+      cloudflareName: parsed.tunnelName || `tunnel-${parsed.tunnelId.slice(0, 8)}`,
+      credentialsFile,
+      protocol,
+      logLevel: validateLogLevel(params.logLevel, 'info'),
+      edgeIpVersion: validateEdgeIpVersion(params.edgeIpVersion, 'auto'),
+      metricsPort: 0,
+      autoStart: params.autoStart !== undefined ? Boolean(params.autoStart) : false,
+      autoRestart: settings.autoRestart !== false,
+      cloudflaredPath: '',
+      customIngress: normalizeCustomIngress(importedCustom),
+      appliedHostnames: [],
+      desiredRunning: false,
+      importedFrom: file,
+      createdAt: nowIso(),
+      updatedAt: nowIso(),
+    }
+
+    const importedMappings = []
+    try {
+      await this.store.mutate(draft => {
+        if (draft.tunnels.some(t => t.tunnelId === parsed.tunnelId)) throw new Error('该 Cloudflare 隧道已在本地列表中')
+        draft.tunnels.push(profile)
+        for (const cand of candidateMappings) {
+          try {
+            const norm = normalizeAndValidateMapping(cand, { existing: draft.mappings })
+            const m = { ...norm, id: makeId('map'), tunnelId: profile.id, createdAt: nowIso(), updatedAt: nowIso() }
+            draft.mappings.push(m)
+            importedMappings.push(m)
+          } catch (e) {
+            warnings.push(`映射 ${cand.hostname} 未导入：${scrubSecrets(e.message)}`)
+          }
+        }
+        return true
+      })
+    } catch (error) {
+      try { fs.rmSync(runtimeDir, { recursive: true, force: true }) } catch {}
+      throw error
+    }
+
+    let applyResult = null
+    let startResult = null
+    if (params.apply === true) {
+      applyResult = await this.applyTunnelProfile(profile.id, { overwriteDns: false, startIfStopped: Boolean(params.start) })
+    } else if (params.start === true) {
+      startResult = await this.startTunnel({ id: profile.id })
+    }
+    return {
+      alreadyImported: false,
+      profile: this.getSafeProfile(profile.id),
+      importedMappings: importedMappings.map(m => ({ id: m.id, hostname: m.hostname, service: m.service })),
+      importedCount: importedMappings.length,
+      apply: applyResult,
+      start: startResult,
+      warnings,
+    }
+  }
+
   async createTunnel(params = {}) {
     const source = String(params.source || params.mode || 'new').trim().toLowerCase()
     const settings = this.store.getSettings()
@@ -419,6 +785,17 @@ export class TunnelEngine {
     const edgeIpVersion = validateEdgeIpVersion(params.edgeIpVersion, 'auto')
     const autoStart = params.autoStart !== undefined ? Boolean(params.autoStart) : true
     const autoRestart = params.autoRestart !== undefined ? Boolean(params.autoRestart) : settings.autoRestart !== false
+
+    if (source === 'auto') {
+      const { token } = await this.resolveApiToken({ override: params.apiToken || '' })
+      if (token) return this.createTunnel({ ...params, source: 'new' })
+      if (this.resolveOriginCertPath(null, params.originCertPath || '')) return this._createLocalCertTunnel({ ...params })
+      throw new Error('未配置 Cloudflare API Token，也未检测到本地 cert.pem 证书。请在「Cloudflare 授权」保存 API Token、执行 cloudflared tunnel login，或改用导入 Tunnel Token / 本地凭据文件 / 临时快速隧道。')
+    }
+
+    if (source === 'cert' || source === 'local-cert') {
+      return this._createLocalCertTunnel({ ...params })
+    }
 
     if (source === 'new') {
       const client = await this.getCfClient({ apiToken: params.apiToken || '' })
@@ -1142,10 +1519,55 @@ export class TunnelEngine {
           }
         }
       } else {
-        for (const m of enabled) {
-          dnsResults.push({ mappingId: m.id, hostname: m.hostname, status: 'manual', message: `手动添加 CNAME：${m.hostname} → ${cnameTarget}（已开启代理/橙色云）`, cnameTarget })
+        // No Cloudflare API Token: fall back to local cloudflared login cert.pem via
+        // `cloudflared tunnel route dns` (--overwrite-dns only when explicitly confirmed, so existing DNS is never clobbered).
+        const certPath = this.resolveOriginCertPath(fresh)
+        const binInfo = this.getBinaryInfo(fresh)
+        const canUseCertDns = Boolean(certPath && binInfo.found && fresh.mode === 'local' && (fresh.dnsMethod !== 'off'))
+        if (canUseCertDns && enabled.length) {
+          const routeHosts = [...new Set(enabled.map(m => normalizeHostname(m.hostname)).filter(Boolean))]
+          const resultByHost = new Map()
+          for (const hostname of routeHosts) {
+            const args = [
+              'tunnel', '--origincert', certPath, '--no-autoupdate',
+              'route', 'dns', ...(options.overwriteDns ? ['--overwrite-dns'] : []), fresh.tunnelId, hostname,
+            ]
+            try {
+              const r = await execFileAsync(binInfo.path, args, { timeoutMs: 30000, allowNonZero: true })
+              const text = `${r.stdout || ''}\n${r.stderr || ''}`
+              if (r.code === 0) {
+                resultByHost.set(hostname, { status: 'created', method: 'cert-pem', target: cnameTarget, message: `已通过本地 cert.pem 配置 CNAME：${hostname} → ${cnameTarget}` })
+              } else if (/already exists|conflict|record with that host name|duplicate/i.test(text)) {
+                resultByHost.set(hostname, {
+                  status: 'conflict',
+                  method: 'cert-pem',
+                  cnameTarget,
+                  message: `DNS 已有记录被占用，未覆盖（cloudflared route dns 默认拒绝覆盖）。如需覆盖请确认后重试，或手动将 ${hostname} 的 CNAME 指向 ${cnameTarget}`,
+                })
+              } else {
+                resultByHost.set(hostname, {
+                  status: 'error',
+                  method: 'cert-pem',
+                  cnameTarget,
+                  message: `本地 cert.pem 配 DNS 未成功：${scrubSecrets((r.stderr || r.stdout || '').trim()).slice(0, 260)}。请确认该域名属于 cloudflared login 授权时选择的 Zone；也可手动添加 CNAME：${hostname} → ${cnameTarget}（开启橙色云代理）`,
+                })
+              }
+            } catch (error) {
+              resultByHost.set(hostname, { status: 'error', method: 'cert-pem', cnameTarget, message: `cert.pem 路由异常：${scrubSecrets(error.message)}` })
+            }
+          }
+          for (const m of enabled) {
+            const h = normalizeHostname(m.hostname)
+            const item = resultByHost.get(h) || { status: 'manual', message: `手动添加 CNAME：${m.hostname} → ${cnameTarget}` }
+            dnsResults.push({ mappingId: m.id, hostname: m.hostname, ...item })
+            if (item.status === 'conflict' || item.status === 'error') warnings.push(`${m.hostname}：${item.message}`)
+          }
+        } else {
+          for (const m of enabled) {
+            dnsResults.push({ mappingId: m.id, hostname: m.hostname, status: 'manual', message: `手动添加 CNAME：${m.hostname} → ${cnameTarget}（已开启代理/橙色云）`, cnameTarget })
+          }
+          if (profileMappings.length) warnings.push('未配置 API Token：已跳过自动 DNS 创建，请按提示手动添加 CNAME（或补充 API Token 后一键同步）')
         }
-        if (profileMappings.length) warnings.push('未配置 API Token：已跳过自动 DNS 创建，请按提示手动添加 CNAME（或补充 API Token 后一键同步）')
       }
 
       // 2. Local config file (local mode) or remote Dashboard ingress (token mode).

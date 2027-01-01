@@ -164,6 +164,7 @@ fs.rmSync(path.join(pluginDir, 'core'), { recursive: true, force: true })
 fs.rmSync(path.join(pluginDir, 'api'), { recursive: true, force: true })
 copyDirFiles(path.join(root, 'src/core'), path.join(pluginDir, 'core'), n => n.endsWith('.js'))
 copyDirFiles(path.join(root, 'src/api'), path.join(pluginDir, 'api'), n => n.endsWith('.js'))
+fs.copyFileSync(path.join(root, 'src/mcp-server.mjs'), path.join(pluginDir, 'mcp-server.mjs'))
 
 const iconPng = makeIconPng(64)
 const icoBuf = makeIcoFromPng(iconPng, 64)
@@ -256,6 +257,7 @@ copyDirFiles(path.join(root, 'src/core'), path.join(standaloneOut, 'app/src/core
 copyDirFiles(path.join(root, 'src/api'), path.join(standaloneOut, 'app/src/api'), n => n.endsWith('.js'))
 copyDirFiles(path.join(root, 'src/server'), path.join(standaloneOut, 'app/src/server'), n => n.endsWith('.js'))
 fs.copyFileSync(path.join(root, 'src/cli.mjs'), path.join(standaloneOut, 'app/src/cli.mjs'))
+fs.copyFileSync(path.join(root, 'src/mcp-server.mjs'), path.join(standaloneOut, 'app/src/mcp-server.mjs'))
 fs.writeFileSync(path.join(standaloneOut, 'app/package.json'), `${JSON.stringify({ type: 'module' }, null, 2)}\n`, 'utf8')
 fs.cpSync(publicSrcOut, path.join(standaloneOut, 'app/public'), { recursive: true })
 
@@ -268,6 +270,7 @@ if (!skipRuntime) {
 fs.writeFileSync(path.join(standaloneOut, 'icon.ico'), icoBuf)
 fs.writeFileSync(path.join(standaloneOut, 'icon.png'), iconPng)
 fs.writeFileSync(path.join(standaloneOut, 'cf-tunnel.cmd'), '@echo off\r\n"%~dp0runtime\\node.exe" "%~dp0app\\src\\cli.mjs" %*\r\n', 'utf8')
+fs.writeFileSync(path.join(standaloneOut, 'cf-tunnel-mcp.cmd'), '@echo off\r\n"%~dp0runtime\\node.exe" "%~dp0app\\src\\mcp-server.mjs" %*\r\n', 'utf8')
 fs.writeFileSync(path.join(standaloneOut, 'cf-tunnel.ps1'), '& "$PSScriptRoot\\runtime\\node.exe" "$PSScriptRoot\\app\\src\\cli.mjs" @args\r\n', 'utf8')
 fs.writeFileSync(path.join(standaloneOut, '启动CF-Tunnel-Studio.cmd'), '@echo off\r\nstart "" "%~dp0CfTunnelStudio.exe"\r\n', 'utf8')
 
@@ -312,5 +315,9 @@ const nodeCheck = spawnSync(process.execPath, ['--check', path.join(pluginDir, '
 if (nodeCheck.status !== 0) throw new Error(`plugin index.js 语法错误：${nodeCheck.stderr}`)
 const srvCheck = spawnSync(process.execPath, ['--check', path.join(standaloneOut, 'app/src/server/standalone-server.js')], { encoding: 'utf8' })
 if (srvCheck.status !== 0) throw new Error(`standalone-server.js 语法错误：${srvCheck.stderr}`)
+for (const mcpFile of [path.join(pluginDir, 'mcp-server.mjs'), path.join(standaloneOut, 'app/src/mcp-server.mjs')]) {
+  const mcpCheck = spawnSync(process.execPath, ['--check', mcpFile], { encoding: 'utf8' })
+  if (mcpCheck.status !== 0) throw new Error(`mcp-server.mjs 语法错误：${mcpCheck.stderr}`)
+}
 
 console.log('[build] 完成：DSH 插件包（packages/dsh-plugin）与独立软件目录（build/standalone-app）已生成')

@@ -263,6 +263,7 @@ export async function apply(ctx, config = {}) {
       'status', 'list_mappings', 'upsert_mapping', 'delete_mapping', 'apply',
       'start', 'stop', 'restart', 'create_tunnel', 'quick_tunnel', 'stop_quick_tunnel',
       'check_target', 'test_public_url', 'get_logs', 'export_diagnostics',
+      'detect_local', 'import_local',
     ]
 
     const compactForModel = (action, res) => {
@@ -290,6 +291,30 @@ export async function apply(ctx, config = {}) {
       if (action === 'get_logs' && clean.lines) {
         return { profileId: clean.profileId, lines: clean.lines.slice(-60) }
       }
+      if (action === 'detect_local' && clean) {
+        return {
+          binary: clean.binary ? { found: clean.binary.found, path: clean.binary.path, version: clean.binary.version } : null,
+          certPem: clean.certPem,
+          credentialFiles: (clean.credentialFiles || []).map(c => ({
+            file: c.file, tunnelId: c.tunnelId, tunnelName: c.tunnelName,
+            alreadyImported: c.alreadyImported, configRuleCount: c.configRuleCount,
+          })),
+          envTokens: clean.envTokens,
+          auth: { configured: Boolean(clean.auth?.configured), source: clean.auth?.source || '' },
+          capabilities: clean.capabilities,
+          preferredNewTunnelSource: clean.preferredNewTunnelSource,
+          hint: clean.hint,
+        }
+      }
+      if (action === 'import_local' && clean) {
+        return {
+          alreadyImported: Boolean(clean.alreadyImported),
+          profile: clean.profile ? { id: clean.profile.id, name: clean.profile.name, tunnelId: clean.profile.tunnelId, mode: clean.profile.mode } : null,
+          importedCount: clean.importedCount || 0,
+          importedMappings: clean.importedMappings || [],
+          warnings: clean.warnings || [],
+        }
+      }
       return clean
     }
 
@@ -298,7 +323,8 @@ export async function apply(ctx, config = {}) {
       description: [
         '管理 CF Tunnel Studio 的 Cloudflare 内网穿透（指定公网域名映射到本地指定 IP/端口）。',
         '读操作：status / list_mappings / check_target / test_public_url / get_logs。',
-        '写操作：upsert_mapping（保存映射并自动同步 CF ingress 与 DNS CNAME）、apply、start/stop/restart、create_tunnel（使用已保存的 API Token 新建本地托管隧道）、quick_tunnel（免账号临时隧道）/stop_quick_tunnel。',
+        '本地凭证：detect_local（检测 cloudflared、本地 cert.pem、~/.cloudflared 下已有隧道凭据，绝不返回密钥明文）、import_local（导入本地凭据 JSON 到隔离目录，可选导入本机 config.yml 规则）、create_tunnel（source=auto 自动用已存 API Token 或本地 cert.pem 建隧道）。',
+        '写操作：upsert_mapping（保存映射并自动同步 CF ingress 与 DNS CNAME）、apply、start/stop/restart、quick_tunnel（免账号临时隧道）/stop_quick_tunnel。',
         '边界：本工具绝不接收或读取 API Token / Tunnel Token 明文（密钥只能由用户在界面输入）；不能覆盖冲突的既有 DNS 记录（遇到 DNS conflict 时请引导用户在管理面板确认覆盖）；不能删除 Cloudflare 远端隧道、安装二进制或修改系统自启。',
         '提示：HTTP/HTTPS 映射浏览器直接通过 https://域名 访问；TCP/SSH/RDP/SMB 映射需客户端配合 cloudflared access 或 WARP。',
       ].join(''),
@@ -319,6 +345,9 @@ export async function apply(ctx, config = {}) {
           apply: { type: 'boolean', description: 'upsert_mapping 后是否立即同步 Cloudflare 配置（默认 true）' },
           startIfStopped: { type: 'boolean', description: '映射保存后若隧道未运行是否启动（默认 false）' },
           name: { type: 'string', description: 'create_tunnel 时的隧道名称' },
+          source: { type: 'string', enum: ['auto', 'api', 'cert'], description: 'create_tunnel 隧道创建来源：auto=优先已存 API Token、其次本地 cert.pem；cert=仅用本地 cert.pem' },
+          credentialFile: { type: 'string', description: 'import_local 时的本地凭据文件名（~/.cloudflared 下的 <TunnelID>.json，先通过 detect_local 获取）' },
+          withConfig: { type: 'boolean', description: 'import_local 是否同时导入本机 config.yml 对应规则（默认 true）' },
           protocol: { type: 'string', enum: ['http2', 'quic', 'auto'], description: '隧道传输协议，默认 http2' },
           host: { type: 'string', description: 'check_target 的目标 IP（配合 targetPort）' },
           lines: { type: 'integer', description: 'get_logs 返回的最大日志行数（默认 60）' },
@@ -333,7 +362,7 @@ export async function apply(ctx, config = {}) {
           return [{ type: 'text', text: bounded }]
         },
       },
-      timeoutMs: 90000,
+      timeoutMs: 120000,
       isConcurrencySafe: args => ['status', 'list_mappings', 'check_target', 'test_public_url', 'get_logs'].includes(args?.action),
       async execute(args, exec) {
         void exec
@@ -374,9 +403,15 @@ export async function apply(ctx, config = {}) {
           case 'stop': action = 'stopTunnel'; params = { id: args.profileId }; break
           case 'restart': action = 'restartTunnel'; params = { id: args.profileId }; break
           case 'create_tunnel':
-            if (!args.name) throw new Error('create_tunnel 需要 name')
             action = 'createTunnel'
-            params = { source: 'new', name: args.name, protocol: args.protocol || 'http2', autoStart: false, start: false, apply: false }
+            params = { source: args.source === 'cert' ? 'cert' : args.source === 'api' ? 'new' : 'auto', name: args.name || undefined, protocol: args.protocol || 'http2', autoStart: false, start: false, apply: false }
+            break
+          case 'detect_local':
+            action = 'detectLocalEnvironment'; params = {}; break
+          case 'import_local':
+            if (!args.credentialFile) throw new Error('import_local 需要 credentialFile（先调用 detect_local 获取文件名）')
+            action = 'importLocalCredential'
+            params = { credentialFile: args.credentialFile, name: args.name || '', withConfig: args.withConfig !== false, apply: args.apply !== false, start: Boolean(args.startIfStopped) }
             break
           case 'quick_tunnel':
             action = 'startQuickTunnel'; params = { targetPort: args.targetPort, targetHost: args.targetHost || '127.0.0.1', scheme: args.scheme === 'https' ? 'https' : 'http' }; break

@@ -485,6 +485,12 @@ try {
   assert(Array.isArray(toolList.mappings) && toolList.mappings.some(m => m.hostname === 'cmd-added.example.com'), 'Agent 工具 list_mappings 返回已创建映射')
   const renderedBlocks = tool.output.render({}, toolList)
   assert(renderedBlocks[0] && renderedBlocks[0].type === 'text' && renderedBlocks[0].text.length > 20, 'Agent 工具 output.render 生成文本块')
+  assert(tool.parameters.properties.credentialFile && !tool.parameters.properties.tunnelToken, 'Agent 工具包含本地凭据导入字段且不含 Token 参数')
+  const toolDetect = await tool.execute({ action: 'detect_local' }, {})
+  assert(toolDetect.capabilities && Array.isArray(toolDetect.credentialFiles) && !JSON.stringify(toolDetect).includes('TunnelSecret'), 'Agent 工具 detect_local 返回本地凭证检测元数据且不含 TunnelSecret')
+  let importTraversalBlocked = false
+  try { await tool.execute({ action: 'import_local', credentialFile: '../../outside.json' }, {}) } catch { importTraversalBlocked = true }
+  assert(importTraversalBlocked, 'Agent 工具 import_local 拒绝目录穿越路径')
 
   await browser.send('Page.navigate', { url: harnessUrl })
   await browser.waitFor(`window.__harnessResult && (window.__harnessResult.ok || window.__harnessResult.error)`, 10000, 'DSH client harness init')
@@ -531,6 +537,17 @@ try {
   assert(contrastInfo.ratio >= 4.5, `DSH 深色主题主按钮前景/背景对比度 ${contrastInfo.ratio.toFixed(2)}:1 >= 4.5:1（fg=${contrastInfo.fg} bg=${contrastInfo.bg}）`)
   assert(contrastInfo.settingsEmbedded === true, '设置弹窗挂载使用 embedded 紧凑模式避免双标题与内边距')
   report.screenshots.push(await browser.screenshot('dsh-plugin-panel-dark-tokens.png'))
+
+  // Local auto-detect & Agent integration cards in 设置与诊断 tab
+  await browser.evaluate(`(() => {
+    const tabs = Array.from(document.querySelectorAll('.cfts-tab'))
+    const t = tabs.find(b => (b.textContent || '').includes('设置与诊断')) || tabs[4]
+    if (t) t.click()
+    return true
+  })()`)
+  await browser.waitFor(`document.querySelector('[data-local-detect]') && document.querySelector('[data-agent-integration]') && document.querySelector('[data-agent-integration]').innerText.includes('claude mcp add') && document.body.innerText.includes('本地自动检测与已有凭证')`, 15000, '本地自动检测与 Agent 接入卡片渲染')
+  assert(true, '设置与诊断页渲染「本地自动检测与已有凭证」与「Agent/CLI 一键接入（MCP 配置）」卡片')
+  report.screenshots.push(await browser.screenshot('dsh-local-detect-mcp-panel.png'))
 
   // Verify summary view mode renders compact hint rather than full console
   const summaryOk = await browser.evaluate(`(() => {

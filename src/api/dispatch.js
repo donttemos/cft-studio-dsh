@@ -1,5 +1,6 @@
 import { scrubSecrets } from '../core/utils.js'
 import { openInBrowser } from '../core/system.js'
+import { buildAgentIntegrationBundle } from './integration-info.js'
 
 /**
  * One operation, two callers (plus CLI): every UI button, agent tool, slash
@@ -69,6 +70,10 @@ export function createDispatcher(engine, { allowShutdown = false, onShutdown = n
     checkTarget: p => engine.checkTarget(p),
     testPublicUrl: (p, ctx) => engine.testPublicUrl(p, ctx),
     getLogs: p => engine.getLogs(p),
+
+    detectLocalEnvironment: p => engine.detectLocalEnvironment(p),
+    importLocalCredential: (p, ctx) => engine.importLocalCredential(p, ctx),
+    getAgentIntegration: () => buildAgentIntegrationBundle({ dataDir: engine.dataDir }),
 
     installBinary: (p, ctx) => {
       if (ctx.source === 'tool') throw new Error('下载并安装可执行文件需要用户本人在界面确认操作，请引导用户在管理面板点击「安装 cloudflared」。')

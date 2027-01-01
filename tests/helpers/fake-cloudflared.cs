@@ -2,6 +2,8 @@ using System;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Collections.Generic;
 using System.Text;
 using System.Threading;
 
@@ -18,6 +20,71 @@ public class FakeCloudflared {
             string joined = string.Join(" ", args);
             if (args.Length == 0 || joined.Contains("--version")) {
                 Console.WriteLine("cloudflared version 2026.99.0 (fake-test-build)");
+                return 0;
+            }
+            string cmdLog = Environment.GetEnvironmentVariable("FAKE_CMD_LOG") ?? "";
+            if (cmdLog != "" && (Array.IndexOf(args, "create") >= 0 || (Array.IndexOf(args, "route") >= 0 && Array.IndexOf(args, "dns") >= 0))) {
+                try { File.AppendAllText(cmdLog, string.Join("\u001f", args) + "\n"); } catch {}
+            }
+            bool isRouteDns = Array.IndexOf(args, "route") >= 0 && Array.IndexOf(args, "dns") >= 0;
+            bool isCreate = Array.IndexOf(args, "tunnel") >= 0 && Array.IndexOf(args, "create") >= 0;
+            if (isRouteDns) {
+                string origCert = GetOpt(args, "--origincert", "");
+                if (origCert != "" && !File.Exists(origCert)) {
+                    Console.Error.WriteLine("origin certificate not found: " + origCert);
+                    return 3;
+                }
+                int di = Array.IndexOf(args, "dns");
+                var posArgs = new List<string>();
+                for (int k = di + 1; k < args.Length; k++) {
+                    string a = args[k];
+                    if (a == "--overwrite-dns" || a == "-f") continue;
+                    if (a.StartsWith("--")) { if (k + 1 < args.Length && !args[k + 1].StartsWith("-")) k++; continue; }
+                    posArgs.Add(a);
+                }
+                string host = posArgs.Count >= 2 ? posArgs[1] : (posArgs.Count == 1 ? posArgs[0] : "");
+                string failHost = Environment.GetEnvironmentVariable("FAKE_DNS_FAIL_HOST") ?? "";
+                if (failHost != "" && host == failHost) {
+                    Console.Error.WriteLine("API returned error: zone certificate scope does not authorize this zone: " + host);
+                    return 1;
+                }
+                bool force = Array.IndexOf(args, "--overwrite-dns") >= 0 || Array.IndexOf(args, "-f") >= 0;
+                string existing = Environment.GetEnvironmentVariable("FAKE_DNS_EXISTING") ?? "";
+                if (!force && existing != "" && (";" + existing + ";").Contains(";" + host + ";")) {
+                    Console.Error.WriteLine("Failed to add route: An A, AAAA, or CNAME record with that host name already exists: " + host);
+                    return 1;
+                }
+                Console.WriteLine("Added CNAME route: " + host + " -> tunnel");
+                return 0;
+            }
+            if (isCreate) {
+                string origCert = GetOpt(args, "--origincert", "");
+                if (origCert != "" && !File.Exists(origCert)) {
+                    Console.Error.WriteLine("origin certificate not found: " + origCert);
+                    return 3;
+                }
+                int ci = Array.IndexOf(args, "create");
+                string tName = "fake-tunnel";
+                var skipVals = new HashSet<string>(StringComparer.Ordinal) { "--credentials-file", "--cred-file", "--output", "-o", "--origincert", "--config" };
+                for (int k = ci + 1; k < args.Length; k++) {
+                    string a = args[k];
+                    if (a.StartsWith("--")) { if (skipVals.Contains(a) && k + 1 < args.Length) k++; continue; }
+                    tName = a; break;
+                }
+                tName = tName.Replace(" ", "-");
+                byte[] digest;
+                using (var md5 = MD5.Create()) { digest = md5.ComputeHash(Encoding.UTF8.GetBytes(tName)); }
+                string tid = Environment.GetEnvironmentVariable("FAKE_TUNNEL_ID") ?? new Guid(digest).ToString();
+                string credFile = GetOpt(args, "--credentials-file", GetOpt(args, "--cred-file", Path.Combine(Path.GetTempPath(), tid + ".json")));
+                byte[] secBytes = new byte[32];
+                for (int i = 0; i < 32; i++) secBytes[i] = (byte)(i * 7 + 11);
+                string b64 = Convert.ToBase64String(secBytes);
+                string dir = Path.GetDirectoryName(credFile);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                string jsonCred = "{\n  \"AccountTag\": \"acc-local-cert-001\",\n  \"TunnelID\": \"" + tid + "\",\n  \"TunnelName\": \"" + tName + "\",\n  \"TunnelSecret\": \"" + b64 + "\"\n}\n";
+                File.WriteAllText(credFile, jsonCred, Encoding.UTF8);
+                string safeCf = credFile.Replace("\\", "\\\\");
+                Console.WriteLine("{\"id\":\"" + tid + "\",\"name\":\"" + tName + "\",\"credentials_file\":\"" + safeCf + "\"}");
                 return 0;
             }
             if (joined.Contains("ingress") && joined.Contains("validate")) {

@@ -96,14 +96,62 @@ cf-tunnel stop <profileId>
 cf-tunnel quick --port 3000
 ```
 
-## 4. Protocol & security notes
+## 4. Local auto-detection, existing credentials & external Agent / CLI control (no built-in AI)
+
+**This app does NOT call any LLM itself.** Instead, external Agents (Claude Code, Codex, Cursor, Gemini CLI, etc.) bring their own models and drive CF Tunnel Studio through standard MCP stdio, CLI `--json`, DSH's `cf_tunnel_studio` tool, or the local HTTP API.
+
+### Local auto-detection & existing local credentials
+- **Read-only scan** in **Cloudflare 授权** (shown automatically when no API Token is configured) and at the top of **设置与诊断 (Settings & Diagnostics)**:
+  - `cloudflared` binary path and version.
+  - Local `~/.cloudflared/cert.pem` from `cloudflared login` (checks expiry; **never reads private key bytes**):
+    - Create tunnels without an API Token via `cloudflared tunnel --origincert ... create --credentials-file <isolatedDir>/credentials.json` (never edits `~/.cloudflared/config.yml`).
+    - Auto-provision DNS CNAMEs via `cloudflared tunnel route dns` — **`--overwrite-dns` is never passed unless explicitly confirmed**, so existing DNS records are not clobbered. Note: `cert.pem` DNS permission is typically scoped to the Zone selected during `cloudflared login`.
+  - Existing `~/.cloudflared/<TunnelID>.json` credentials: one-click import copies credentials into our isolated directory and can import matching `config.yml` rules. Strictly restricted to UUID-named `.json` files directly inside `~/.cloudflared` (no path traversal), never deletes/modifies source files, never returns `TunnelSecret`, defaults to `apply=false` and `start=false`, and is idempotent.
+  - Environment variables `CLOUDFLARE_API_TOKEN` / `CF_API_TOKEN` / `TUNNEL_TOKEN` presence (values never displayed).
+
+### A. Standard MCP Server (stdio)
+A ready-to-run MCP stdio server ships as `mcp-server.mjs` in the npm package root and as `app/src/mcp-server.mjs` (plus `cf-tunnel-mcp.cmd`) in the standalone app.
+
+Open **设置与诊断 → 各家 Agent / CLI 一键操作配置** to copy ready-made configs, or run `cf-tunnel agent-info`:
+
+- **Claude Code**:
+  ```bash
+  claude mcp add cf-tunnel-studio -- node "<path>/mcp-server.mjs" --data-dir "<dataDir>"
+  ```
+- **Generic `mcpServers` JSON** (Claude Desktop / Cursor):
+  ```json
+  { "mcpServers": { "cf-tunnel-studio": { "command": "node", "args": ["C:/path/to/mcp-server.mjs"] } } }
+  ```
+- **Codex `config.toml`**:
+  ```toml
+  [mcp_servers.cf-tunnel-studio]
+  command = "node"
+  args = ["C:/path/to/mcp-server.mjs"]
+  ```
+- **16 safe MCP tools**: `status`, `detect_local`, `list_mappings`, `one_click_map` (domain + port → auto pick/create tunnel, DNS, start, returns `publicUrl`), `create_tunnel`, `import_local`, `apply`, `start`, `stop`, `restart`, `quick_tunnel`, `stop_quick_tunnel`, `check_target`, `test_public_url`, `delete_mapping`, `get_logs`.
+- **Security**: no secret fields in any tool schema or response, never overwrites conflicting DNS, cannot install binaries, change autostart, delete remote Cloudflare tunnels, or shut down the host. When run inside DSH's Electron runtime, `agent-info` automatically includes `env: { ELECTRON_RUN_AS_NODE: "1" }`.
+
+### B. CLI (machine-readable `--json`)
+```bash
+cf-tunnel detect --json
+cf-tunnel import-local --file <TunnelID>.json --json
+cf-tunnel add --domain nas.example.com --port 5000 --json
+cf-tunnel agent-info --json
+```
+Without `--tunnel`, `add` reuses an existing tunnel or auto-creates one using a saved API Token or local `cert.pem`. On errors, `--json` exits non-zero and writes `{"ok":false,"error":"..."}` JSON to stderr.
+
+### C. DSH tool & local HTTP API
+- DSH agent tool `cf_tunnel_studio` now includes `detect_local` and `import_local`, and `create_tunnel` supports `source: auto | api | cert`.
+- While the standalone server is running, external agents can read `runtime.json` (`url`, `key`) and call `POST <url>/api/action` with `Authorization: Bearer <key>`.
+
+## 5. Protocol & security notes
 
 - `HTTP`/`HTTPS` mappings are directly accessible in a browser at `https://<domain>`. `TCP`/`SSH`/`RDP`/`SMB` ingress rules are supported, but public clients must connect through `cloudflared access` or **Cloudflare WARP**.
 - Protect sensitive public endpoints (NAS, admin panels) with **Cloudflare Access** policies.
 - The standalone server binds only to `127.0.0.1`, enforces Host/Origin checks and CSRF headers with `SameSite=Strict` cookies. DSH HTTP routes require authentication and verify `owner` peer (`403` otherwise).
 - Secrets are encrypted at rest with Windows DPAPI (mirrored to `ctx.credentials` in DSH) or AES-256-GCM (`0600`) elsewhere, and are redacted from logs and exports.
 
-## 5. Development & build
+## 6. Development & build
 
 Requires Node.js ≥ 20.11 (22 recommended). Zero third-party runtime npm dependencies.
 

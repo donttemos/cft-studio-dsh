@@ -137,7 +137,86 @@ cf-tunnel quick --port 3000
 
 独立版目录下的 `cf-tunnel.cmd` 已自动使用内置 `runtime\node.exe`，无需系统安装 Node；源码目录也可直接 `node src/cli.mjs`。
 
-## 四、协议与安全注意事项
+## 四、本地自动检测、已有凭证复用与 Agent / CLI 一键配置（不内置 AI）
+
+### 1. 本地自动检测 + 直接使用本地已有凭证
+
+面板「**Cloudflare 授权**」（未配置 API Token 时自动显示）与「**设置与诊断**」顶部均有「**本地自动检测与已有凭证**」卡片，点击「立即检测」即可只读扫描：
+
+- **`cloudflared` 可执行文件**：路径、版本与来源（系统安装或本软件托管目录）。
+- **本地 `cert.pem` 登录证书**（执行过 `cloudflared login` 产生，检查有效期，**不读取私钥内容**）：
+  - 没有 API Token 也能一键新建隧道：`cloudflared tunnel --origincert <cert.pem> create --credentials-file <隔离目录>/credentials.json`，凭据直接生成在本软件数据目录，不改动 `~/.cloudflared/config.yml`。
+  - 自动配置 DNS CNAME：调用 `cloudflared tunnel --origincert <cert.pem> route dns`。**默认绝不传 `--overwrite-dns`**（cloudflared 自身会拒绝覆盖已有 DNS 记录），只有用户在界面明确确认覆盖时才加上。
+  - 提示：Cloudflare 登录签发的 `cert.pem` 通常只授权登录时选择的那个域名后缀（Zone），超出该 Zone 的域名会给出清晰提示并附手动 CNAME 目标。
+- **本机已有隧道凭据 JSON**（`~/.cloudflared/<TunnelID>.json`）：一键**导入到本软件隔离目录**（自动复制 `credentials.json` 并设限权），可选自动把 `config.yml` 里对应隧道的规则导入为映射。
+  - **安全边界**：严格只允许导入 `~/.cloudflared` 目录下 UUID 命名的 `.json` 凭据文件（拒绝路径穿越读取任意文件），**绝不删除或修改原文件、绝不回显 `TunnelSecret` 明文**；导入默认**不立即 apply、不自动启动**（避免与原进程重复运行），且幂等（已导入不重复创建）。
+- **环境变量已有 Token**：自动识别 `CLOUDFLARE_API_TOKEN` / `CF_API_TOKEN` 与 `TUNNEL_TOKEN` 是否已设置（仅报告存在性，不输出值）。
+
+### 2. 让各家 Agent / CLI 一键操作配置（外部 Agent 用自己的模型）
+
+本软件**不内置 AI / 大模型调用**。Claude Code、Codex、Cursor、Gemini CLI、OpenCode 等外部 Agent 或自动化脚本，可以通过以下标准接口直接一键操作配置。
+
+#### 方式 A：标准 MCP Server（stdio，推荐）
+
+包内与独立软件均已内置标准 MCP stdio 服务 `mcp-server.mjs`（npm 插件包根目录 `mcp-server.mjs`；独立软件 `app/src/mcp-server.mjs`，也可直接双击运行目录下的 `cf-tunnel-mcp.cmd`）。
+
+- **一键获取可复制的配置片段**：打开面板「**设置与诊断 → 各家 Agent / CLI 一键操作配置**」，即可一键复制下面三种格式（在 DSH Electron 内会自动带上 `env: { ELECTRON_RUN_AS_NODE: "1" }`，避免拉起第二个 GUI 窗口）。
+- **Claude Code 一行添加**（也可直接运行 `cf-tunnel agent-info` 查看）：
+  ```bash
+  claude mcp add cf-tunnel-studio -- node "<项目或安装目录>/mcp-server.mjs" --data-dir "<数据目录>"
+  ```
+- **通用 `mcpServers` JSON**（Claude Desktop / Cursor 等）：
+  ```json
+  {
+    "mcpServers": {
+      "cf-tunnel-studio": {
+        "command": "node",
+        "args": ["C:/path/to/mcp-server.mjs", "--data-dir", "C:/Users/you/.cf-tunnel-studio"]
+      }
+    }
+  }
+  ```
+- **Codex `config.toml`**：
+  ```toml
+  [mcp_servers.cf-tunnel-studio]
+  command = "node"
+  args = ["C:/path/to/mcp-server.mjs", "--data-dir", "C:/Users/you/.cf-tunnel-studio"]
+  ```
+- **提供的 16 个 MCP 安全工具**：`status`、`detect_local`、`list_mappings`、`one_click_map`（一句话参数即域名+端口一键建隧道/选隧道、写 DNS、启动并返回公网地址）、`create_tunnel`（`auto`/`cert` 本地凭证模式）、`import_local`（导入本地凭据）、`apply`、`start`、`stop`、`restart`、`quick_tunnel`、`stop_quick_tunnel`、`check_target`、`test_public_url`、`delete_mapping`、`get_logs`。
+- **MCP 权限与密钥边界**：
+  - 工具参数**不含** `apiToken` / `tunnelToken` 等密钥字段，也不会返回 `TunnelSecret` 或私钥；
+  - 绝不覆盖冲突 DNS（`allowDnsOverwrite: false`）；`import_local` 只能读 `.cloudflared` 目录下的凭据 `.json`；
+  - 不能通过 MCP 安装二进制、修改系统自启、删除远端 Cloudflare 隧道或关闭宿主服务；
+  - MCP stdio 严格只输出 JSON-RPC 帧到 stdout，退出时保持后台隧道继续运行。
+
+#### 方式 B：CLI 一键命令（全部支持 `--json`）
+
+独立版解压目录下的 `cf-tunnel.cmd`（源码下为 `node src/cli.mjs`）：
+
+```bash
+# 本地自动检测（只读）
+cf-tunnel detect --json
+
+# 导入本地已有隧道凭据（可选 --apply --start）
+cf-tunnel import-local --file <TunnelID>.json --json
+
+# 一键把域名映射到端口：不传 --tunnel 时自动选已有隧道；没有隧道时按 API Token / 本地 cert.pem 自动新建
+cf-tunnel add --domain nas.example.com --port 5000 --json
+
+# 获取 MCP / Claude Code / Codex 接入配置（机器可读 JSON）
+cf-tunnel agent-info --json
+```
+
+所有命令加 `--json` 时输出机器可读 JSON，出错时以非零退出码退出并在 stderr 输出 `{"ok":false,"error":"..."}`，方便任何脚本或 CLI Agent 解析。
+
+#### 方式 C：DSH 内置 Agent 工具与本地 HTTP API
+
+- DSH 内置 Agent 工具 **`cf_tunnel_studio`** 已新增 `detect_local` 与 `import_local` 动作，`create_tunnel` 支持 `source: auto | api | cert`。
+- 独立管理台运行期间，外部 Agent 也可读取数据目录 `runtime.json` 中的 `url` 和 `key`，调用 `POST <url>/api/action`（Header `Authorization: Bearer <key>`，Body `{"action":"detectLocalEnvironment","params":{}}` 等）。
+
+---
+
+## 五、协议与安全注意事项
 
 1. **HTTP(S) 与裸 TCP 类协议区别**：`HTTP`/`HTTPS` 映射可直接通过浏览器访问 `https://域名`；`TCP`/`SSH`/`RDP`/`SMB` ingress 规则会正确下发，但 Cloudflare 公网客户端需配合 `cloudflared access` 或 **Cloudflare WARP** 连接（界面内有对应提示）。
 2. **公网暴露建议加 Cloudflare Access**：NAS、后台管理等敏感服务暴露到公网后，建议在 Cloudflare Zero Trust 配置 **Access** 策略；卡片上的「Access」按钮可查询域名是否已被 Access 覆盖。
@@ -146,7 +225,7 @@ cf-tunnel quick --port 3000
    - DSH 插件所有管理 HTTP 路由要求登录（`auth: 'required'`）并二次校验 `owner` peer（非 owner 返回 403）。
 4. **密钥存储**：Windows 使用当前用户 **DPAPI** 加密落盘（插件内同时镜像至 `ctx.credentials`），非 Windows 使用 AES-256-GCM + `0600` 权限文件；导出备份与诊断包默认脱敏不含密钥。
 
-## 五、数据目录结构
+## 六、数据目录结构
 
 默认数据目录 `~/.cf-tunnel-studio`：
 
@@ -165,7 +244,7 @@ cf-tunnel quick --port 3000
 └── locks/                      # 跨进程文件锁（心跳续期 + 原子破锁）
 ```
 
-## 六、开发与构建
+## 七、开发与构建
 
 环境要求：Node.js ≥ 20.11（推荐 22），Windows 下编译托盘 EXE 使用系统自带 `.NET Framework` 的 `csc.exe`（无需 Visual Studio）。核心运行时**零第三方 npm 依赖**。
 

@@ -31,6 +31,7 @@
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
+    "./mcp": "./mcp-server.mjs",
     "./icon": "./icon.svg",
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json",
@@ -41,6 +42,7 @@
   "files": [
     "index.js",
     "client.js",
+    "mcp-server.mjs",
     "core",
     "api",
     "cordis.patch.yml",

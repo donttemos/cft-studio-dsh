@@ -758,6 +758,8 @@ var StudioSharedView = (function () {
         ),
       ),
 
+      !auth.configured ? renderLocalDetectCard(h, vm) : null,
+
       h('div', { className: 'cfts-card' },
         h('div', { className: 'cfts-card-title' }, L('Token 所需权限与创建步骤', 'Required token permissions')),
         h('ol', { className: 'cfts-small', style: { paddingLeft: '20px', lineHeight: 1.9 } },
@@ -773,6 +775,91 @@ var StudioSharedView = (function () {
   }
 
   // ---------------- Settings tab ----------------
+  // ---------------- Local auto-detect & existing credentials & external Agent integration ----------------
+  function renderLocalDetectCard(h, vm) {
+    const { L, s, u } = vm
+    const d = s.localDetect
+    const cd = s.certDraft
+    const unimported = d ? d.credentialFiles.filter(c => !c.alreadyImported) : []
+    return h('div', { className: 'cfts-card', 'data-local-detect': '1' },
+      h('div', { className: 'cfts-between' },
+        h('div', { className: 'cfts-card-title', style: { margin: 0 } }, L('本地自动检测与已有凭证', 'Local auto-detection & existing credentials')),
+        K.btn(h, { size: 'sm', kind: d ? 'outline' : 'primary', disabled: Boolean(vm.busy), onClick: () => vm.actions.runLocalDetect() }, d ? L('重新检测', 'Re-scan') : L('立即检测本机凭证', 'Scan local credentials')),
+      ),
+      h('p', { className: 'cfts-hint cfts-mt8' },
+        L('只读检测本机 cloudflared、~/.cloudflared/cert.pem（cloudflared login 证书）、本地已有隧道凭据 JSON 与 config.yml 规则及环境变量 Token 是否存在；绝不修改原文件，绝不回显密钥明文。', 'Read-only scan of local cloudflared, cert.pem, existing tunnel credential files and env token presence. Never modifies original files or exposes secret values.')),
+      d ? h('div', { className: 'cfts-mt12' },
+        h('div', { className: 'cfts-grid-2' },
+          h('div', { className: 'cfts-small' }, L('cloudflared：', 'cloudflared: '), d.binary?.found ? `${d.binary.version}（${d.binary.path}）` : L('未找到', 'Not found')),
+          h('div', { className: 'cfts-small' },
+            L('cert.pem 本地证书：', 'cert.pem: '),
+            d.certPem?.found ? (d.certPem.expired ? L('已过期（需重新 login）', 'Expired') : L('可用（可免 API Token 建隧道与配 DNS）', 'Usable')) : L('未找到', 'Not found'),
+          ),
+          h('div', { className: 'cfts-small' }, L('本地凭据文件：', 'Credential files: '), `${d.credentialFiles.length}（未导入 ${unimported.length}）`),
+          h('div', { className: 'cfts-small' },
+            L('环境变量 Token：', 'Env tokens: '),
+            `API Token ${d.envTokens?.cloudflareApiToken ? L('已存在', 'present') : L('无', 'none')} / Tunnel Token ${d.envTokens?.tunnelToken ? L('已存在', 'present') : L('无', 'none')}`),
+        ),
+        d.certPem?.found ? h('div', { className: 'cfts-hint cfts-mt8 cfts-mono' }, d.certPem.path) : null,
+        h('div', { className: 'cfts-alert cfts-alert-info cfts-mt12' }, d.hint || ''),
+
+        d.capabilities?.canCreateViaCertPem ? h('div', { className: 'cfts-card cfts-mt12', style: { margin: 0 } },
+          h('div', { className: 'cfts-card-title' }, L('用本地 cert.pem 一键新建隧道（无需 API Token）', 'Create tunnel via local cert.pem (no API Token)')),
+          h('div', { className: 'cfts-grid-3' },
+            K.field(h, L('隧道名称（可留空自动命名）', 'Tunnel name (optional)'), K.textInput(h, { value: cd.name, placeholder: 'my-local-tunnel', onInput: e => u.certDraft(prev => ({ ...prev, name: e.target.value })) })),
+            K.field(h, L('首个公网域名（可选，填了即自动配 DNS）', 'First domain (optional)'), K.textInput(h, { value: cd.domain, placeholder: 'nas.example.com', onInput: e => u.certDraft(prev => ({ ...prev, domain: e.target.value })) })),
+            K.field(h, L('本地端口（配合域名）', 'Local port'), K.textInput(h, { value: cd.port, placeholder: '5000', onInput: e => u.certDraft(prev => ({ ...prev, port: e.target.value.replace(/[^0-9]/g, '') })) })),
+          ),
+          h('div', { className: 'cfts-row cfts-mt8' },
+            K.btn(h, {
+              kind: 'primary', size: 'sm', disabled: Boolean(vm.busy),
+              onClick: () => vm.actions.createWithCert(),
+            }, L('一键创建隧道并自动上线', 'Create tunnel & go live')),
+            h('span', { className: 'cfts-hint' }, L('提示：cert.pem 通常只对 cloudflared login 时选择的那个域名后缀（Zone）有 DNS 权限。', 'Note: cert.pem DNS permission is usually scoped to the zone selected during cloudflared login.')),
+          ),
+        ) : null,
+
+        d.credentialFiles.length ? h('div', { className: 'cfts-mt12' },
+          h('div', { className: 'cfts-card-title' }, L('本机已有隧道凭据（一键导入到本软件隔离目录）', 'Existing local credentials (import into isolated directory)')),
+          h('div', { className: 'cfts-hint cfts-mt8' }, L('导入仅复制凭据并默认读取本机 config.yml 中的域名规则到本软件（绝不改动原 config.yml、不覆盖 DNS、不自动启动以免与原进程重复）。', 'Import copies credentials and rules only. Source files are untouched.')),
+          ...d.credentialFiles.map(c => h('div', { className: 'cfts-between cfts-mt8', style: { padding: '8px 10px', border: '1px solid var(--dsw-alias-border-l1, #e5e7eb)', borderRadius: '8px' } },
+            h('div', { className: 'cfts-small' },
+              h('div', { className: 'cfts-mono' }, `${c.tunnelId.slice(0, 8)}…${c.tunnelId.slice(-4)}${c.tunnelName ? ` · ${c.tunnelName}` : ''}`),
+              h('div', { className: 'cfts-hint' }, `${c.file}${c.configRuleCount ? ` · config.yml ${c.configRuleCount} 条域名规则` : ''}`),
+            ),
+            c.alreadyImported
+              ? K.dotBadge(h, 'ok', L('已导入', 'Imported'))
+              : K.btn(h, { size: 'sm', kind: 'primary', disabled: Boolean(vm.busy), onClick: () => vm.actions.importLocalCred(c.file) }, L('导入', 'Import')),
+          )),
+        ) : null,
+      ) : null,
+    )
+  }
+
+  function renderAgentIntegrationCard(h, vm) {
+    const { L, s } = vm
+    const info = s.agentInfo
+    return h('div', { className: 'cfts-card', 'data-agent-integration': '1' },
+      h('div', { className: 'cfts-between' },
+        h('div', { className: 'cfts-card-title', style: { margin: 0 } }, L('各家 Agent / CLI 一键操作配置（标准 MCP / CLI）', 'One-click config by external Agents / CLIs (MCP & CLI)')),
+        K.btn(h, { size: 'sm', disabled: Boolean(vm.busy), onClick: () => vm.actions.loadAgentInfo(true) }, L('刷新配置', 'Refresh')),
+      ),
+      h('p', { className: 'cfts-hint cfts-mt8' },
+        L('本软件不内置大模型。Claude Code、Codex、Cursor、Gemini CLI 等外部 Agent 使用它们自己的模型，通过下方标准 MCP Server（stdio）或 CLI --json 调用即可完成本地检测、导入本地凭证与一键穿透；所有工具参数均不含密钥字段、不允许覆盖冲突 DNS。', 'No built-in LLM. External agents connect over standard MCP stdio or CLI --json using their own models. Tool inputs never accept secrets.')),
+      info ? h('div', { className: 'cfts-mt12' },
+        h('div', { className: 'cfts-small', style: { fontWeight: 600 } }, 'Claude Code 一键接入命令'),
+        h('div', { className: 'cfts-row cfts-mt8' }, h('pre', { className: 'cfts-code', style: { flex: 1, margin: 0 } }, info.mcp.claudeAddCmd), copyButton(vm, info.mcp.claudeAddCmd, L('复制命令', 'Copy'))),
+        h('div', { className: 'cfts-small cfts-mt12', style: { fontWeight: 600 } }, L('通用 MCP 配置 JSON（Claude Desktop / Cursor / 其它支持 mcpServers 的客户端）', 'Generic mcpServers JSON')),
+        h('div', { className: 'cfts-row cfts-mt8' }, h('pre', { className: 'cfts-code', style: { flex: 1, margin: 0 } }, info.mcp.genericJson), copyButton(vm, info.mcp.genericJson, L('复制 JSON', 'Copy JSON'))),
+        h('div', { className: 'cfts-small cfts-mt12', style: { fontWeight: 600 } }, 'Codex config.toml'),
+        h('div', { className: 'cfts-row cfts-mt8' }, h('pre', { className: 'cfts-code', style: { flex: 1, margin: 0 } }, info.mcp.codexToml), copyButton(vm, info.mcp.codexToml, L('复制 TOML', 'Copy TOML'))),
+        h('div', { className: 'cfts-small cfts-mt12', style: { fontWeight: 600 } }, L('CLI 一键调用（供脚本与 CLI Agent 使用，加 --json 机器可读）', 'CLI commands (use --json for machine-readable output)')),
+        h('pre', { className: 'cfts-code cfts-mt8' }, info.cli.examples.join('\n')),
+        h('div', { className: 'cfts-hint' }, L('MCP 可用工具：', 'MCP tools: ') + info.mcp.tools.map(t => t.name).join(', ')),
+      ) : h('div', { className: 'cfts-hint cfts-mt12' }, L('正在加载接入配置…', 'Loading integration config…')),
+    )
+  }
+
   function renderSettingsTab(h, vm) {
     const { L, s, u, data } = vm
     const st = s.settingsDraft || data.settings || {}
@@ -780,6 +867,9 @@ var StudioSharedView = (function () {
     const a = s.autostart
 
     return h('div', null,
+      renderLocalDetectCard(h, vm),
+      renderAgentIntegrationCard(h, vm),
+
       h('div', { className: 'cfts-card' },
         h('div', { className: 'cfts-card-title' }, L('运行与传输设置', 'Runtime & transport settings')),
         h('div', { className: 'cfts-grid-3' },
@@ -920,6 +1010,9 @@ var StudioSharedView = (function () {
     const [jobProgress, setJobProgress] = R.useState(null)
     const [showTokens, setShowTokens] = R.useState({})
     const [probeResults, setProbeResults] = R.useState({})
+    const [localDetect, setLocalDetect] = R.useState(null)
+    const [agentInfo, setAgentInfo] = R.useState(null)
+    const [certDraft, setCertDraft] = R.useState({ name: '', domain: '', port: '' })
     const refreshLock = R.useRef(false)
     const busyRef = R.useRef(false)
 
@@ -990,6 +1083,18 @@ var StudioSharedView = (function () {
       return () => { stopped = true; clearInterval(timer) }
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [trackingJob])
+
+    R.useEffect(() => {
+      if (tab !== 'settings' && tab !== 'auth') return
+      if (!localDetect) void api('detectLocalEnvironment', {}).then(setLocalDetect).catch(() => {})
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [tab])
+
+    R.useEffect(() => {
+      if (tab !== 'settings' || agentInfo) return
+      void api('getAgentIntegration', {}).then(setAgentInfo).catch(() => {})
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [tab])
 
     R.useEffect(() => {
       const loc = props.locale
@@ -1586,6 +1691,60 @@ var StudioSharedView = (function () {
           setNotice({ kind: 'ok', title: L('配置导入完成', 'Config imported'), lines: [`${L('新增隧道', 'Tunnels added')}: ${r.importedTunnels}，${L('新增映射', 'Mappings added')}: ${r.importedMappings}`, ...(r.warnings || [])] })
         })
       },
+
+      runLocalDetect: () => {
+        void run('localDetect', async () => {
+          const d = await api('detectLocalEnvironment', {})
+          setLocalDetect(d)
+          setNotice({ kind: 'ok', title: L('本地自动检测完成', 'Local scan completed'), text: d.hint })
+        }, { reload: false })
+      },
+
+      importLocalCred: (file) => {
+        void run('importLocal', async () => {
+          const r = await api('importLocalCredential', { credentialFile: file, withConfig: true, apply: false, start: false })
+          const d = await api('detectLocalEnvironment', {})
+          setLocalDetect(d)
+          setNotice({
+            kind: 'ok',
+            title: r.alreadyImported ? L('该隧道已在列表中', 'Already imported') : L('本地凭据已导入', 'Local credential imported'),
+            lines: [
+              r.profile ? `${r.profile.name} (${r.profile.tunnelId})` : '',
+              L(`已导入映射 ${r.importedCount || 0} 条；默认未自动启动，请到「域名端口映射」或「隧道管理」确认后启动。`, `Imported ${r.importedCount || 0} mappings. Start them from Mappings when ready.`),
+              ...(r.warnings || []),
+            ].filter(Boolean),
+          })
+        })
+      },
+
+      createWithCert: () => {
+        void run('createCertTunnel', async () => {
+          const domain = String(certDraft.domain || '').trim()
+          const port = Number(certDraft.port || 0)
+          if ((domain && !port) || (!domain && port)) throw new Error('域名与本地端口需要同时填写（或都留空仅创建隧道）')
+          const r = await api('createTunnel', {
+            source: 'cert',
+            name: certDraft.name || undefined,
+            hostname: domain || undefined,
+            targetPort: port || undefined,
+            overwriteDns: false,
+          })
+          setCertDraft({ name: '', domain: '', port: '' })
+          const d = await api('detectLocalEnvironment', {})
+          setLocalDetect(d)
+          const lines = [
+            `${r.profile?.name || ''} (${r.profile?.tunnelId || ''})`,
+            ...(r.apply ? summarizeApply(r.apply) : [L('隧道已创建（未指定域名映射）', 'Tunnel created')]),
+            r.startError ? `启动提示：${r.startError}` : (r.start ? L('隧道已启动', 'Tunnel started') : ''),
+          ].filter(Boolean)
+          setNotice({
+            kind: r.applyError ? 'warn' : 'ok',
+            title: L('本地 cert.pem 隧道创建完成', 'Tunnel created via local cert.pem'),
+            lines,
+          })
+          setTab('mappings')
+        })
+      },
     }
 
     const s = {
@@ -1593,6 +1752,7 @@ var StudioSharedView = (function () {
       wizard, showWizardAdv, mappingDraft, tunnelDraft, profileEditor, authForm,
       quickForm, confirmState, portsPanel, cfTunnels, detailBox, settingsDraft,
       autostart, importText, trackingJob, jobProgress, showTokens, probeResults,
+      localDetect, agentInfo, certDraft,
     }
     const u = {
       tab: setTab, lang: setLang, theme: setTheme, data: setData, loading: setLoading,
@@ -1603,6 +1763,7 @@ var StudioSharedView = (function () {
       cfTunnels: setCfTunnels, detailBox: setDetailBox, settingsDraft: setSettingsDraft,
       autostart: setAutostart, importText: setImportText, trackingJob: setTrackingJob,
       jobProgress: setJobProgress, showTokens: setShowTokens, probeResults: setProbeResults,
+      localDetect: setLocalDetect, agentInfo: setAgentInfo, certDraft: setCertDraft,
     }
     const busyLabel = busy ? (busyLabelMap[busy] || L('正在处理…', 'Working…')) : ''
     const vm = { h, L, props, api, s, u, busy, busyLabel, data, actions }
