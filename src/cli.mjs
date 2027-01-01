@@ -231,6 +231,7 @@ async function main() {
           repo: flags.repo || '',
           assetName: flags.asset || '',
           extract: flags['no-extract'] ? false : undefined,
+          verifyOnly: Boolean(flags['verify-only']),
         })
         const jobId = start.jobId
         let lastPct = -1

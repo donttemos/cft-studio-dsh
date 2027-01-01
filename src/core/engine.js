@@ -2353,7 +2353,7 @@ export class TunnelEngine {
           ? Object.fromEntries(Object.entries({
               found: result.found, version: result.version, path: result.path, certPath: result.certPath, loginUrl: result.loginUrl,
               filePath: result.filePath, sizeBytes: result.sizeBytes, sha256Verified: result.sha256Verified, extractedDir: result.extractedDir,
-              assetName: result.assetName, releaseUrl: result.releaseUrl,
+              assetName: result.assetName, releaseUrl: result.releaseUrl, sha256: result.sha256, checksumWarning: result.checksumWarning,
             }).filter(([, v]) => v !== undefined))
           : result ?? true
         job.message = result?.message ? String(result.message).slice(0, 400) : (result?.version ? `cloudflared ${result.version} 已就绪` : '完成')
@@ -2435,7 +2435,8 @@ export class TunnelEngine {
         fetchImpl: this.fetchImpl,
         updatesRoot: this._updatesRootDir(),
         surface: this.surface,
-        extract: extractParam,
+        extract: params.verifyOnly ? false : extractParam,
+        verifyOnly: Boolean(params.verifyOnly),
         onProgress: progress,
       })
       return {
@@ -2443,8 +2444,8 @@ export class TunnelEngine {
         version: meta.version,
         path: meta.filePath,
         message: meta.sha256Verified
-          ? `已下载 ${meta.assetName} 并通过 SHA-256 校验${meta.extractedDir ? '（已解压到隔离目录）' : ''}`
-          : `已下载 ${meta.assetName}（Release 未提供对应 SHA256 值，请手动核对）`,
+          ? (params.verifyOnly ? `已重新校验 ${meta.assetName}：SHA-256 通过` : `已下载 ${meta.assetName} 并通过 SHA-256 校验${meta.extractedDir ? '（已解压到隔离目录）' : ''}`)
+          : `已下载 ${meta.assetName}（SHA-256 尚未确认：${meta.checksumWarning || '未匹配到清单'}，可点击重新校验）`,
       }
     })
   }

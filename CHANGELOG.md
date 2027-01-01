@@ -1,0 +1,76 @@
+# 更新日志 / Changelog
+
+[中文（默认）](#中文更新日志) | [English](#english-changelog)
+
+---
+
+## 中文更新日志
+
+### v1.1.0（2027-01-01）
+
+`v1.1.0` 是一次重要功能扩展，新增本地凭证自动检测与复用、网页一键登录 CF、内置标准 MCP Server、GitHub 检测更新与下载校验，并修复了插件设置页被槽位系统淘汰隐藏的关键问题。
+
+#### ✨ 新增功能
+
+1. **通过 GitHub 检测更新并下载更新包**
+   - 默认检测 `https://github.com/donttemos/cft-studio-dsh` 的 GitHub Releases（支持自定义 `owner/repo`），语义化版本（semver）比较当前版本与最新 `tag_name`，5 分钟结果缓存避免触发匿名 API 限额，限流或网络失败时保留一键打开 Release 页兜底。
+   - 下载更新包使用后台 job 实时汇报百分比与 MB 进度；自动获取 Release 的 `SHA256SUMS.txt` 校验 SHA-256，**哈希不匹配立即删除下载文件**（不留 `.part` 残留）。
+   - 针对 GitHub 偶发 TCP 握手超时增加自动重试与流下载重连；提供 `verifyOnly`（界面「重新校验 SHA-256」按钮）可对本地已下载文件重算校验而无需重下大包。
+   - 独立版 ZIP 自动安全解压到 `<数据目录>/updates/v<版本>/extracted`（ZipArchive 逐条目解压 + Zip Slip 越界防护），**绝不自动执行或覆盖正在运行的程序文件**。
+   - 下载只按 `assetName` 从 Release 资产清单中选取（拒绝任意 URL，下载域名限制为 `github.com`）。
+   - 接口覆盖：界面「GitHub 版本更新检测与下载」卡片、CLI `update-check` / `update-download`、MCP `check_update` / `download_update`、DSH Agent 工具 `check_update` / `download_update`。
+
+2. **网页一键登录 Cloudflare（免 API Token）**
+   - 基于官方 `cloudflared tunnel login` 后台任务，自动在系统默认浏览器打开官方授权页，授权完成后自动下载签发 `cert.pem`。
+   - 三重隔离（`--origincert` 参数、`TUNNEL_ORIGIN_CERT` 环境变量、子进程 `USERPROFILE`/`HOME` 重定向），**绝不覆盖你原有的 `~/.cloudflared/cert.pem`**。
+   - 只接受 `https://dash.cloudflare.com/` 官方链接（剥离 ANSI 颜色码解析，防钓鱼 URL）；支持「取消登录」、5 分钟超时清理、失败自动恢复旧证书备份、退出时清理子进程。
+   - 接口覆盖：界面「Cloudflare 授权」顶部卡片与本地检测卡片快捷按钮、CLI `login-web [--no-open] [--json]`、MCP 工具 `cf_web_login`、DSH Agent 工具 `cf_web_login`。
+
+3. **本地自动检测与本地已有凭证复用**
+   - 只读扫描 `cloudflared` 路径/版本、`cert.pem`（仅校验有效期元数据不读私钥）、`~/.cloudflared/<UUID>.json` 本地隧道凭据元数据、`config.yml` 域名规则摘要、环境变量 Token 存在性。
+   - **本地 `cert.pem` 模式**：未配置 API Token 时可使用 `cloudflared tunnel --origincert ... create --credentials-file <隔离目录>` 建隧道，并通过 `route dns` 自动配 DNS（默认绝不传 `--overwrite-dns`）。内置自动兼容 UTF-8 BOM 凭据 JSON。
+   - **本地凭据导入**：严格限定为 `~/.cloudflared` 直接子目录下 UUID 命名 `.json` 文件（防路径穿越），复制到隔离目录（绝不修改/删除原文件、绝不回显 `TunnelSecret`），可选导入 `config.yml` 规则，默认不 `apply` 不启动，幂等。
+
+4. **内置标准 MCP Server（不内置 AI）与多通道 CLI / Agent 接入**
+   - 新增标准 MCP stdio 服务 `src/mcp-server.mjs`（npm 包根目录 `mcp-server.mjs` / 子路径导出 `cft-studio-dsh/mcp`，独立软件 `app/src/mcp-server.mjs` 与 `cf-tunnel-mcp.cmd`），使用 JSON-RPC 2.0 按行分隔协议，stdout 只输出协议帧。
+   - 提供 **19 个零密钥安全工具**（禁止参数传 Token、禁止覆盖冲突 DNS、禁止安装二进制/改自启/删远端隧道/关闭宿主）。
+   - CLI 新增 `detect`、`import-local`、`agent-info`、`login-web`、`update-check`、`update-download` 子命令；`add` 不传 `--tunnel` 时自动复用或新建隧道；所有 `--json` 模式出错在 stderr 输出 JSON 错误对象。
+   - DSH Agent 工具 `cf_tunnel_studio` 新增 `detect_local`、`import_local`、`cf_web_login`、`check_update`、`download_update` 动作，`create_tunnel` 支持 `source: auto | api | cert`。
+   - 面板「设置与诊断」新增「各家 Agent / CLI 一键操作配置」卡片，一键复制 Claude Code 命令、`mcpServers` JSON、Codex `config.toml`（DSH Electron 环境自动带 `ELECTRON_RUN_AS_NODE=1`）。
+
+5. **关联插件快捷导航与双语文档**
+   - 面板内新增「关联插件与快捷导航」卡片，可通过 DSH 原生 `settingsNavigation.open({ section: 'tunnel-console' })` 一键直达配套 DSH 内网穿透插件 **DSH Tunnel Console**（npm: `dsh-tunnel-console`）设置页。
+   - `README.md` 改为中文主文档，新增完整英文版 `README.en.md`，插件包内 README 同步双语化。
+
+#### 🐛 修复与稳定性
+- **修复设置页不显示问题**：原代码在组件渲染时直接读取未在 `inject` 声明的 `ctx.locale` / `ctx.layout`，触发 Cordis `cannot get property "..." without inject` 异常并被槽位系统永久 `abdicate` 淘汰；现统一通过 `ctx.get()` 安全读取服务，所有槽位视图外加本地 `SlotErrorBoundary`（带重试按钮），构建改为原子写入避免 HMR 读取半文件，并移除 `dsh.client.inject` 自包名依赖。
+- 插件 npm 包名统一为 **`cft-studio-dsh`**（对应槽位与设置页 id `cf-tunnel-studio` 保持不变）。
+
+#### ✅ 验证
+- 单元/集成/专项测试 **89 / 89 全部通过**；真实无头浏览器与 Host/Client 全链路验证 `UI_BROWSER_VERIFICATION=PASS`；托盘 EXE 端到端 `TRAY_VERIFICATION=PASS`。
+- 真实 GitHub Release 端到端下载与 `SHA256SUMS.txt` 校验实测通过（哈希与本地构建一致）。
+
+---
+
+### v1.0.0（2027-01-01，首个发布版）
+
+- 首次发布 CF Tunnel Studio，包含 **DSH 插件** 与 **Windows 独立软件** 两种形态，共用同一核心引擎与界面。
+- 域名映射到指定本地或局域网端口（HTTP/HTTPS/TCP/SSH/RDP/SMB）、三种隧道来源（API 新建本地托管 / 接管已有 / Tunnel Token）、DNS 冲突保护、远端 ingress 增量合并、进程归属多重核验与看门狗自愈、`~/.cf-tunnel-studio` 双形态共享数据目录。
+
+---
+
+## English Changelog
+
+### v1.1.0 (2027-01-01)
+
+- **GitHub update check & package download**: semver comparison with 5-minute cache and rate-limit friendly fallback; background downloads with live progress and automatic SHA-256 verification against `SHA256SUMS.txt` (mismatched files are deleted). Includes retry logic for transient GitHub TCP connect timeouts and `verifyOnly` local re-verification without re-downloading. Standalone ZIPs are extracted with Zip Slip protection into an isolated updates directory and **never auto-executed or overwrite running files**. Only asset names from the release manifest are accepted (no arbitrary URLs). Available in UI, CLI (`update-check`/`update-download`), MCP (`check_update`/`download_update`), and DSH agent tool.
+- **One-click Cloudflare web login (no API Token)**: runs `cloudflared tunnel login` in a managed background job with triple isolation (`--origincert`, `TUNNEL_ORIGIN_CERT`, child `HOME`/`USERPROFILE`) so your `~/.cloudflared/cert.pem` is never overwritten. Strict `dash.cloudflare.com` URL allowlist, cancel support, timeout cleanup, and rollback of previous certs on failure. Exposed via UI, CLI `login-web`, and `cf_web_login` tools.
+- **Local auto-detection & credential reuse**: read-only scan of `cloudflared`, `cert.pem`, local credential JSONs and `config.yml`; create tunnels & route DNS via local `cert.pem` without API Token (never overwrites DNS by default); safe, idempotent import of local credentials restricted to UUID-named `.json` files inside `~/.cloudflared`.
+- **Built-in MCP stdio server (no built-in LLM)**: 19 zero-secret tools, new CLI `--json` commands, extended DSH `cf_tunnel_studio` tool actions, and a UI card with one-click copyable MCP configs for Claude Code, Codex and Cursor.
+- **Companion plugin quick navigation** to DSH Tunnel Console (`dsh-tunnel-console`) and Chinese-first docs with full English `README.en.md`.
+- **Fixes**: fixed permanent slot abdication of `settings.section` caused by non-injected `ctx.locale` access (now uses `ctx.get()` plus a local ErrorBoundary and atomic client bundle writes). Plugin npm package unified to **`cft-studio-dsh`**.
+- **Verification**: 89/89 unit/integration tests pass; browser and tray end-to-end suites pass; real GitHub download + SHA-256 E2E verified.
+
+### v1.0.0 (initial release)
+
+- Initial release of CF Tunnel Studio in both DSH plugin and Windows standalone forms, with domain-to-port mapping, three tunnel sources, DNS conflict protection, incremental remote ingress merge, strict process ownership checks, and shared `~/.cf-tunnel-studio` state.

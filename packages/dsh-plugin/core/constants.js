@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 export const APP_NAME = 'CF Tunnel Studio'
 export const APP_ID = 'cf-tunnel-studio'
-export const APP_VERSION = '1.0.0'
+export const APP_VERSION = '1.1.0'
 export const STATE_SCHEMA_VERSION = 1
 
 export const DEFAULT_DATA_DIR = process.env.CFTUNNEL_DATA_DIR || join(homedir(), '.cf-tunnel-studio')

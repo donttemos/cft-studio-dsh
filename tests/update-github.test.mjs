@@ -9,6 +9,7 @@ import { execFileSync } from 'node:child_process'
 import { TunnelEngine } from '../src/core/engine.js'
 import { compareSemver, parseSha256Sums } from '../src/core/updater.js'
 import { createMcpMessageHandler } from '../src/mcp-server.mjs'
+import { APP_VERSION } from '../src/core/constants.js'
 
 function sha256(buf) {
   return crypto.createHash('sha256').update(buf).digest('hex')
@@ -23,9 +24,9 @@ async function startMockGithub(t, opts = {}) {
   let origin = ''
 
   const releasePayload = () => ({
-    tag_name: opts.tag || 'v1.1.0',
-    name: opts.name || 'CF Tunnel Studio v1.1.0',
-    html_url: 'https://github.com/donttemos/cft-studio-dsh/releases/tag/' + (opts.tag || 'v1.1.0'),
+    tag_name: opts.tag || 'v9.9.9',
+    name: opts.name || 'CF Tunnel Studio v9.9.9',
+    html_url: 'https://github.com/donttemos/cft-studio-dsh/releases/tag/' + (opts.tag || 'v9.9.9'),
     body: '## 更新说明\n- 测试更新内容\n- 包含 MCP 更新工具',
     published_at: '2027-01-02T00:00:00Z',
     prerelease: false,
@@ -109,8 +110,8 @@ test('checkUpdate queries GitHub Releases, caches results, and reports assets an
   t.after(() => engine.dispose({ keepTunnels: false }))
 
   const r1 = await engine.checkUpdate({ apiBase: mock.apiBase })
-  assert.equal(r1.currentVersion, '1.0.0')
-  assert.equal(r1.latestVersion, '1.1.0')
+  assert.equal(r1.currentVersion, APP_VERSION)
+  assert.equal(r1.latestVersion, '9.9.9')
   assert.equal(r1.updateAvailable, true)
   assert.equal(r1.recommendedAssetName, 'cf-tunnel-studio-standalone-v1.1.0-win-x64.zip')
   assert.equal(r1.assets.length, 3)
@@ -145,7 +146,7 @@ test('downloadUpdate downloads asset, verifies SHA-256 against SHA256SUMS.txt, w
   }
   assert.ok(job?.done && !job.error, `download job succeeded: ${job?.error}`)
   assert.equal(job.result.sha256Verified, true)
-  assert.equal(job.result.filePath, path.join(dataDir, 'updates', 'v1.1.0', 'cft-studio-dsh-1.1.0.tgz'))
+  assert.equal(job.result.filePath, path.join(dataDir, 'updates', 'v9.9.9', 'cft-studio-dsh-1.1.0.tgz'))
   assert.ok(fs.existsSync(job.result.filePath))
   assert.ok(fs.existsSync(job.result.filePath + '.meta.json'))
   assert.ok(job.percent === 100)
@@ -181,7 +182,7 @@ test('SHA-256 mismatch deletes the corrupted file and fails job without touching
     await new Promise(r => setTimeout(r, 80))
   }
   assert.ok(job?.done && job.error.includes('SHA-256'), `expected SHA256 failure: ${job?.error}`)
-  const expectedDest = path.join(dataDir, 'updates', 'v1.1.0', 'cft-studio-dsh-1.1.0.tgz')
+  const expectedDest = path.join(dataDir, 'updates', 'v9.9.9', 'cft-studio-dsh-1.1.0.tgz')
   assert.equal(fs.existsSync(expectedDest), false, 'corrupted file must NOT remain on disk')
   const partLeftovers = fs.existsSync(path.dirname(expectedDest)) ? fs.readdirSync(path.dirname(expectedDest)).filter(f => f.endsWith('.part')) : []
   assert.equal(partLeftovers.length, 0, 'no leftover .part files')
@@ -242,6 +243,50 @@ test('MCP check_update and download_update tools work end-to-end and return veri
   assert.equal(d.result.isError, false, `MCP download failed: ${JSON.stringify(d.result)}`)
   assert.equal(d.result.structuredContent.sha256Verified, true)
   assert.ok(fs.existsSync(d.result.structuredContent.filePath))
+})
+
+test('checksum fetch retries on transient TCP connect timeouts and verifyOnly re-checks local file without re-downloading', async t => {
+  const dataDir = makeTempDir(t, 'cfts-upd-retry-')
+  const mock = await startMockGithub(t)
+  // Wrap fetch to fail first 2 checksum requests with simulated connect timeout, succeed on 3rd.
+  let checksumAttempts = 0
+  const flakyFetch = async (url, opts) => {
+    if (String(url).endsWith('/dl/SHA256SUMS.txt')) {
+      checksumAttempts++
+      if (checksumAttempts <= 2) throw new TypeError('fetch failed')
+    }
+    return globalThis.fetch(url, opts)
+  }
+  const engine = new TunnelEngine({ dataDir, surface: 'dsh', fetchImpl: flakyFetch })
+  await engine.init({ autoStart: false, startWatchdog: false })
+  t.after(() => engine.dispose({ keepTunnels: false }))
+
+  const start = await engine.downloadUpdate({ apiBase: mock.apiBase, assetName: 'cft-studio-dsh-1.1.0.tgz' })
+  let job = null
+  for (let i = 0; i < 80; i++) {
+    job = engine.getJob({ jobId: start.jobId }).job
+    if (job?.done) break
+    await new Promise(r => setTimeout(r, 80))
+  }
+  assert.ok(job?.done && !job.error, `retry download should succeed: ${job?.error}`)
+  assert.equal(checksumAttempts, 3, 'first two timeout failures retried and succeeded on third attempt')
+  assert.equal(job.result.sha256Verified, true)
+  const sizeBytes = job.result.sizeBytes
+  assert.ok(job.result.sha256 && job.result.sha256.length === 64, 'sha256 included in job result')
+
+  // Now verifyOnly should NOT re-download the package (download count unchanged) and pass checksum.
+  const downloadsBefore = mock.hits.downloads
+  const vStart = await engine.downloadUpdate({ apiBase: mock.apiBase, assetName: 'cft-studio-dsh-1.1.0.tgz', verifyOnly: true })
+  let vJob = null
+  for (let i = 0; i < 80; i++) {
+    vJob = engine.getJob({ jobId: vStart.jobId }).job
+    if (vJob?.done) break
+    await new Promise(r => setTimeout(r, 60))
+  }
+  assert.ok(vJob?.done && !vJob.error, `verifyOnly failed: ${vJob?.error}`)
+  assert.equal(vJob.result.sha256Verified, true)
+  assert.equal(vJob.result.sizeBytes, sizeBytes)
+  assert.equal(mock.hits.downloads, downloadsBefore, 'verifyOnly does NOT download package bytes again')
 })
 
 test('parseSha256Sums handles *filename format from sha256sum', () => {

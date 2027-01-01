@@ -16,7 +16,7 @@
 pnpm add cft-studio-dsh
 ```
 
-启用后即可使用；也可安装 GitHub Release 中的 `cft-studio-dsh-1.0.0.tgz` 或本地目录。
+启用后即可使用；也可安装 GitHub Release 中的 `cft-studio-dsh-1.1.0.tgz` 或本地目录。
 
 ## 面板入口
 

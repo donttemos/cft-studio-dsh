@@ -5,6 +5,7 @@ import { spawnSync, execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const releaseVersion = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version || '1.1.0'
 const releaseDir = path.join(root, 'release')
 const stageRoot = path.join(path.dirname(root), `.cfts-package-stage-${process.pid}`)
 
@@ -92,7 +93,7 @@ fs.writeFileSync(pluginPkgPath, `${JSON.stringify(pluginPkg, null, 2)}\n`, 'utf8
 console.log('[package] 2/5 压缩独立软件便携 ZIP（含内置 node.exe，压缩需数十秒）…')
 const standaloneStage = path.join(stageRoot, 'standalone', 'cf-tunnel-studio')
 fs.cpSync(path.join(root, 'build/standalone-app'), standaloneStage, { recursive: true })
-const standaloneZip = path.join(releaseDir, 'cf-tunnel-studio-standalone-v1.0.0-win-x64.zip')
+const standaloneZip = path.join(releaseDir, `cf-tunnel-studio-standalone-v${releaseVersion}-win-x64.zip`)
 compressArchive(standaloneStage, standaloneZip)
 
 console.log('[package] 3/5 打包 DSH 插件 npm tgz…')
@@ -127,7 +128,7 @@ fs.cpSync(root, srcStage, {
     return true
   },
 })
-const sourceZip = path.join(releaseDir, 'cf-tunnel-studio-source-v1.0.0.zip')
+const sourceZip = path.join(releaseDir, `cf-tunnel-studio-source-v${releaseVersion}.zip`)
 compressArchive(srcStage, sourceZip)
 
 console.log('[package] 5/5 生成 SHA256 校验清单…')
@@ -146,7 +147,7 @@ for (const name of fs.readdirSync(releaseDir).filter(n => !n.endsWith('SHA256SUM
 }
 const sumsText = manifest.map(m => `${m.sha256}  ${m.file}`).join('\n') + '\n'
 fs.writeFileSync(path.join(releaseDir, 'SHA256SUMS.txt'), sumsText, 'utf8')
-fs.writeFileSync(path.join(releaseDir, 'manifest.json'), `${JSON.stringify({ version: '1.0.0', generatedAt: new Date().toISOString(), artifacts: manifest }, null, 2)}\n`, 'utf8')
+fs.writeFileSync(path.join(releaseDir, 'manifest.json'), `${JSON.stringify({ version: releaseVersion, generatedAt: new Date().toISOString(), artifacts: manifest }, null, 2)}\n`, 'utf8')
 
 fs.rmSync(stageRoot, { recursive: true, force: true })
 for (const m of manifest) console.log(`  ${m.file}  ${(m.bytes / 1024 / 1024).toFixed(2)} MB  sha256=${m.sha256.slice(0, 16)}…`)

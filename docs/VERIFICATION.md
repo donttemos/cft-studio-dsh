@@ -4,7 +4,7 @@
 
 ## 最终结论
 
-- 单元 + 集成 + 评审回归测试（含本地凭证、MCP stdio、网页登录与 GitHub 更新专项）：**88 / 88 全部通过（exit code 0，约 35 秒干净退出）**。
+- 单元 + 集成 + 评审回归测试（含本地凭证、MCP stdio、网页登录与 GitHub 更新专项）：**89 / 89 全部通过（exit code 0，约 34 秒干净退出）**。
 - 真实无头 Edge 浏览器 + DSH Host/Client 全链路验证：**独立软件 16 项 + 插件 Host/Client 21 项全部通过，0 未捕获 JS 异常**（`UI_BROWSER_VERIFICATION=PASS`）。
 - 独立托盘宿主 EXE 真实端到端测试：**16 / 16 断言通过（`TRAY_VERIFICATION=PASS`）**。
 - 真实 Cloudflare 命名隧道 + 域名映射公网 E2E：**PASS**（公网 HTTPS 成功返回本地源站内容）。
@@ -95,7 +95,7 @@
 - **安全下载与 SHA-256 校验**：`downloadUpdate` 后台任务实时汇报下载与校验进度；下载前先获取 `SHA256SUMS.txt`，计算文件 SHA-256 比对——**哈希不符立即删除下载文件（不留 `.part` 残留）**，通过才原子改名落盘并写 `.meta.json` 回执。接口只按 `assetName` 从 Release 资产清单查找，拒绝任意 URL，资产 URL 域名严格限制为 `github.com`。
 - **安全解压（修复 Windows PowerShell 5.1 兼容性问题）**：测试中发现 Windows 自带 PowerShell 5.1 `Expand-Archive` 会调用 .NET Framework 4.8 不存在的 3 参重载导致 `MethodCountCouldNotFindBest` 失败；改为 `[System.IO.Compression.ZipFile]::OpenRead` 逐条目 `ExtractToFile` 解压，并使用 Base64 `-EncodedCommand` 传参消除转义问题，同时增加 **Zip Slip 路径越界防护**。
 - **全链路接口**：UI 卡片「GitHub 版本更新检测与下载」（资产下拉推荐、百分比进度、SHA256 徽标、打开所在目录仅限 updates 目录内、历史下载回执列表）；CLI `update-check` / `update-download`；MCP 第 18、19 个工具 `check_update` / `download_update`（同步等待完成并返回本地路径）；DSH Agent 工具 `check_update` / `download_update`；`openUpdateFolder` 禁止 Agent 工具调用弹窗且限制目录在 `<dataDir>/updates` 内。
-- **验证结果**：`tests/update-github.test.mjs` 7 组测试全部通过（含本地模拟 GitHub API + 真实 ZIP 打包/解压/校验、损坏文件删除测试）；`verify-ui.mjs` 卡片断言通过；真实 GitHub API 只读冒烟检查返回 `tag=v1.0.0, current=1.0.0, updateAvailable=false`，准确解析出 Release 全部 4 个资产文件；全量 `npm test` **88 / 88 通过**；`verify-tray.mjs` 托盘回归 `PASS`。
+- **验证结果**：`tests/update-github.test.mjs` 8 组测试全部通过（含本地模拟 GitHub API + 真实 ZIP 打包/解压/校验、损坏文件删除测试、模拟前两次 TCP 连接超时的自动重试与 `verifyOnly` 免重下重校验）；`verify-ui.mjs` 卡片断言通过；**真实 GitHub Release 端到端实测**：从真实 GitHub CDN 下载最新 `cft-studio-dsh-1.0.0.tgz`（149,298 字节），自动拉取 Release `SHA256SUMS.txt` 完成 SHA-256 校验通过且与本地构建哈希完全一致（`sha256Verified: true, hashMatchesLocalBuild: true`）；全量 `npm test` **89 / 89 通过**；`verify-tray.mjs` 托盘回归 `PASS`。另针对 Node undici 内置 10 秒 TCP 连接超时限制补充了 3 次连接重试与 2 次流下载重连机制。
 
 ## 附：截图文件（已随发行包收录于 release/screenshots/）
 - `standalone-mappings-light.png`：独立软件浅色主题「域名端口映射」主界面

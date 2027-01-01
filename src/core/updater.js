@@ -3,6 +3,7 @@ import crypto from 'node:crypto'
 import path from 'node:path'
 import { platform } from 'node:os'
 import { execFileAsync, sha256Hex, writeJsonAtomicSync } from './utils.js'
+import { APP_VERSION } from './constants.js'
 
 export const DEFAULT_UPDATE_REPO = 'donttemos/cft-studio-dsh'
 
@@ -82,7 +83,7 @@ export function validateApiBase(apiBase) {
   return base
 }
 
-export async function fetchGitHubLatestRelease({ repo = DEFAULT_UPDATE_REPO, apiBase = 'https://api.github.com', currentVersion = '1.0.0', fetchImpl = globalThis.fetch } = {}) {
+export async function fetchGitHubLatestRelease({ repo = DEFAULT_UPDATE_REPO, apiBase = 'https://api.github.com', currentVersion = APP_VERSION, fetchImpl = globalThis.fetch } = {}) {
   const safeRepo = normalizeRepo(repo)
   const base = validateApiBase(apiBase)
   const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'cf-tunnel-studio-updater', 'X-GitHub-Api-Version': '2022-11-28' }
@@ -201,12 +202,43 @@ async function extractZipArchive(zipPath, destDir) {
 }
 
 /**
+ * Fetch with bounded retries + linear backoff. Node's built-in undici fetch has a hardcoded
+ * ~10s TCP connect timeout; on slow/unstable routes to github.com a single attempt can fail
+ * during handshake while the next fresh connection succeeds quickly.
+ */
+async function fetchWithRetry(fetchImpl, url, options = {}, { retries = 3, onRetry } = {}) {
+  let lastErr = null
+  for (let attempt = 1; attempt <= retries; attempt++) {
+    try {
+      const r = await fetchImpl(url, options)
+      if (r.status >= 500 && attempt < retries) {
+        lastErr = new Error(`HTTP ${r.status}`)
+        onRetry && onRetry(attempt, lastErr.message)
+        await new Promise(res => setTimeout(res, 1200 * attempt))
+        continue
+      }
+      return r
+    } catch (err) {
+      lastErr = err
+      if (attempt < retries) {
+        const msg = String(err?.message || err)
+        onRetry && onRetry(attempt, msg)
+        await new Promise(res => setTimeout(res, 1400 * attempt))
+        continue
+      }
+    }
+  }
+  throw lastErr || new Error('网络请求失败')
+}
+
+/**
  * Download one asset selected BY NAME from a verified GitHub release manifest.
  * - Verifies SHA-256 against the release's SHA256SUMS.txt when available (deletes file on mismatch).
  * - Writes a non-secret `.meta.json` receipt next to the file.
  * - Extracts standalone .zip into a versioned isolated folder only when `extract` is enabled (default for standalone zip).
+ * - verifyOnly=true re-verifies an already downloaded local file against SHA256SUMS without re-downloading it.
  */
-export async function downloadReleaseAsset({ release, assetName = '', fetchImpl = globalThis.fetch, updatesRoot, surface = 'standalone', extract = undefined, onProgress = () => {} }) {
+export async function downloadReleaseAsset({ release, assetName = '', fetchImpl = globalThis.fetch, updatesRoot, surface = 'standalone', extract = undefined, verifyOnly = false, onProgress = () => {} }) {
   if (!release || !Array.isArray(release.assets)) throw new Error('缺少有效的 GitHub Release 清单')
   const cleanName = String(assetName || release.recommendedAssetName || chooseRecommendedAsset(release.assets, surface) || '').trim()
   const asset = release.assets.find(a => a.name === cleanName)
@@ -224,59 +256,105 @@ export async function downloadReleaseAsset({ release, assetName = '', fetchImpl 
   const sumsAsset = release.assets.find(a => a.kind === 'checksums')
   let sumsMap = new Map()
   let sumsFetched = false
+  let sumsError = ''
   if (sumsAsset) {
     try {
-      const r = await fetchImpl(sumsAsset.browserDownloadUrl, { headers: { 'User-Agent': 'cf-tunnel-studio-updater' }, redirect: 'follow', signal: AbortSignal.timeout(30_000) })
-      if (r.ok) { sumsMap = parseSha256Sums(await r.text()); sumsFetched = true }
-    } catch {}
+      const r = await fetchWithRetry(fetchImpl, sumsAsset.browserDownloadUrl, { headers: { 'User-Agent': 'cf-tunnel-studio-updater' }, redirect: 'follow', signal: AbortSignal.timeout(45_000) }, {
+        retries: 3,
+        onRetry: (attempt) => onProgress({ percent: 3 + attempt, message: `SHA256 校验清单连接超时，自动重试（第 ${attempt}/2 次）…` }),
+      })
+      if (r.ok) {
+        sumsMap = parseSha256Sums(await r.text())
+        sumsFetched = true
+      } else {
+        sumsError = `HTTP ${r.status}`
+      }
+    } catch (err) {
+      sumsError = String(err?.message || err)
+    }
   }
   const expectedHash = sumsMap.get(asset.name) || ''
-  if (!sumsFetched || !expectedHash) {
-    onProgress({ percent: 6, message: '未在 Release 中找到该资产的 SHA256 记录，将继续下载并记录实际哈希供手动核对' })
-  }
 
   const destFile = path.join(targetDir, path.basename(asset.name))
-  const partFile = `${destFile}.${process.pid}.part`
-  fs.mkdirSync(targetDir, { recursive: true })
-  try { if (fs.existsSync(partFile)) fs.rmSync(partFile, { force: true }) } catch {}
 
-  onProgress({ percent: 8, step: 'download', message: `开始下载 ${asset.name}（${(asset.size / 1024 / 1024).toFixed(2)} MB）…` })
-  const response = await fetchImpl(asset.browserDownloadUrl, {
-    headers: { 'User-Agent': 'cf-tunnel-studio-updater' },
-    redirect: 'follow',
-    signal: AbortSignal.timeout(300_000),
-  })
-  if (!response.ok || !response.body) throw new Error(`下载更新包失败：HTTP ${response.status}`)
-
-  const total = Number(response.headers?.get?.('content-length') || asset.size || 0)
-  const out = fs.createWriteStream(partFile, { flags: 'w' })
-  let received = 0
-  try {
-    const reader = response.body.getReader()
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) break
-      received += value.byteLength
-      if (!out.write(Buffer.from(value))) await new Promise(r => out.once('drain', r))
-      const pct = total ? Math.min(88, 8 + Math.round((received / total) * 80)) : 50
-      onProgress({ percent: pct, step: 'download', message: `正在下载 ${asset.name}：${(received / 1024 / 1024).toFixed(1)} MB / ${total ? (total / 1024 / 1024).toFixed(1) + ' MB' : '未知大小'}（${pct}%）` })
+  if (verifyOnly) {
+    if (!fs.existsSync(destFile)) throw new Error('本地尚未下载该更新包文件，请先点击「下载更新包」')
+    onProgress({ percent: 85, step: 'verify', message: '正在重新计算本地已下载文件的 SHA-256…' })
+    const localHash = await hashFileStream(destFile)
+    const ok = Boolean(expectedHash && expectedHash === localHash.toLowerCase())
+    if (expectedHash && !ok) {
+      try { fs.rmSync(destFile, { force: true }) } catch {}
+      throw new Error(`本地文件 SHA-256 校验失败（期望 ${expectedHash.slice(0, 16)}…，实际 ${localHash.slice(0, 16)}…），已删除不匹配文件，请重新下载`)
     }
-    await new Promise((resolve, reject) => out.end(err => (err ? reject(err) : resolve())))
-  } catch (error) {
-    out.destroy()
-    try { fs.rmSync(partFile, { force: true }) } catch {}
-    throw new Error(`下载更新包中断：${String(error?.message || error)}`)
+    const warning = ok ? '' : (sumsFetched ? 'SHA256SUMS 中未列出该文件，未做哈希比对' : `获取 SHA256SUMS 校验清单失败（${sumsError || '网络异常'}），暂未确认哈希`)
+    let prevMeta = null
+    try { prevMeta = JSON.parse(fs.readFileSync(`${destFile}.meta.json`, 'utf8')) } catch {}
+    const meta = {
+      version: release.latestVersion,
+      tagName: release.tagName,
+      repo: release.repo,
+      assetName: asset.name,
+      filePath: destFile,
+      sizeBytes: fs.statSync(destFile).size,
+      sha256: localHash,
+      sha256Verified: ok,
+      checksumWarning: warning,
+      extractedDir: prevMeta?.extractedDir && fs.existsSync(prevMeta.extractedDir) ? prevMeta.extractedDir : '',
+      releaseUrl: release.releaseUrl,
+      downloadedAt: prevMeta?.downloadedAt || new Date().toISOString(),
+      verifiedAt: new Date().toISOString(),
+    }
+    try { writeJsonAtomicSync(`${destFile}.meta.json`, meta) } catch {}
+    onProgress({ percent: 100, step: 'done', message: ok ? 'SHA-256 重新校验通过' : warning })
+    return meta
+  }
+
+  let received = 0
+  for (let downloadAttempt = 1; downloadAttempt <= 2; downloadAttempt++) {
+    onProgress({ percent: 8, step: 'download', message: downloadAttempt === 1 ? `开始下载 ${asset.name}（${(asset.size / 1024 / 1024).toFixed(2)} MB）…` : `下载连接失败，正在第 2 次尝试下载 ${asset.name}…` })
+    const partTmp = `${destFile}.${process.pid}.${downloadAttempt}.part`
+    try {
+      const response = await fetchWithRetry(fetchImpl, asset.browserDownloadUrl, {
+        headers: { 'User-Agent': 'cf-tunnel-studio-updater' },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(300_000),
+      }, { retries: 3, onRetry: (attempt) => onProgress({ percent: 8, message: `GitHub 下载连接超时，自动重试连接（第 ${attempt}/2 次）…` }) })
+      if (!response.ok || !response.body) throw new Error(`下载更新包失败：HTTP ${response.status}`)
+      const total = Number(response.headers?.get?.('content-length') || asset.size || 0)
+      const out = fs.createWriteStream(partTmp, { flags: 'w' })
+      received = 0
+      try {
+        const reader = response.body.getReader()
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+          received += value.byteLength
+          if (!out.write(Buffer.from(value))) await new Promise(r => out.once('drain', r))
+          const pct = total ? Math.min(88, 8 + Math.round((received / total) * 80)) : 50
+          onProgress({ percent: pct, step: 'download', message: `正在下载 ${asset.name}：${(received / 1024 / 1024).toFixed(1)} MB / ${total ? (total / 1024 / 1024).toFixed(1) + ' MB' : '未知大小'}（${pct}%）` })
+        }
+        await new Promise((resolve, reject) => out.end(err => (err ? reject(err) : resolve())))
+      } catch (error) {
+        out.destroy()
+        throw error
+      }
+      fs.renameSync(partTmp, destFile)
+      break
+    } catch (error) {
+      try { if (fs.existsSync(partTmp)) fs.rmSync(partTmp, { force: true }) } catch {}
+      if (downloadAttempt === 2 || /HTTP 40[134]/.test(String(error?.message || error))) {
+        throw new Error(`下载更新包中断：${String(error?.message || error)}`)
+      }
+    }
   }
 
   onProgress({ percent: 91, step: 'verify', message: '正在计算下载包的 SHA-256 哈希进行校验…' })
-  const actualHash = await hashFileStream(partFile)
+  const actualHash = await hashFileStream(destFile)
   const sha256Verified = Boolean(expectedHash && expectedHash === actualHash.toLowerCase())
   if (expectedHash && !sha256Verified) {
-    try { fs.rmSync(partFile, { force: true }) } catch {}
+    try { fs.rmSync(destFile, { force: true }) } catch {}
     throw new Error(`SHA-256 校验失败！期望 ${expectedHash.slice(0, 16)}…，实际 ${actualHash.slice(0, 16)}…。已删除下载文件，未写入安装目录。`)
   }
-
-  fs.renameSync(partFile, destFile)
 
   let extractedDir = ''
   const shouldExtract = extract !== undefined ? Boolean(extract) : asset.kind === 'standalone-zip'
@@ -296,13 +374,13 @@ export async function downloadReleaseAsset({ release, assetName = '', fetchImpl 
     sizeBytes: received,
     sha256: actualHash,
     sha256Verified,
-    checksumWarning: sha256Verified ? '' : 'Release 未提供该资产的 SHA256SUMS 校验值，未做哈希比对',
+    checksumWarning: sha256Verified ? '' : (sumsFetched ? 'SHA256SUMS 中未列出该资产文件，未做哈希比对' : `未能获取 Release 的 SHA256SUMS 校验清单（${sumsError || '网络超时'}），未做哈希比对；可点击「重新校验 SHA-256」重试`),
     extractedDir,
     releaseUrl: release.releaseUrl,
     downloadedAt: new Date().toISOString(),
   }
   try { writeJsonAtomicSync(`${destFile}.meta.json`, meta) } catch {}
 
-  onProgress({ percent: 100, step: 'done', message: sha256Verified ? `更新包下载完成并通过 SHA-256 校验` : '更新包下载完成（未匹配到 SHA256 清单项，请核对哈希）' })
+  onProgress({ percent: 100, step: 'done', message: sha256Verified ? '更新包下载完成并通过 SHA-256 校验' : '更新包下载完成（SHA-256 尚未确认，可点击重新校验）' })
   return meta
 }

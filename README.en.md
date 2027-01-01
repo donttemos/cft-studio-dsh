@@ -4,6 +4,8 @@
 
 > A **Cloudflare Tunnel** management tool that maps **public domains** to **specific local ports (or LAN device ports)**.
 > One shared core engine, two delivery forms: a **DSH plugin (npm package `cft-studio-dsh`)** and a **Windows standalone tray app (tray host + browser console + CLI with a bundled Node.js runtime — zero environment setup)**.
+>
+> Current version: **v1.1.0** (full history in [CHANGELOG.md](./CHANGELOG.md))
 
 [![npm version](https://img.shields.io/npm/v/cft-studio-dsh?label=npm%3A%20cft-studio-dsh)](https://www.npmjs.com/package/cft-studio-dsh)
 [![GitHub release](https://img.shields.io/github/v/release/donttemos/cft-studio-dsh)](https://github.com/donttemos/cft-studio-dsh/releases)
@@ -35,7 +37,7 @@ This project is a companion to the author's **DSH intranet tunnel plugin, DSH Tu
 | Form | Best for | Entry points | How to get it |
 | --- | --- | --- | --- |
 | **DSH Plugin** (npm: `cft-studio-dsh`) | Manage tunnels inside DSH and let the agent query or manage mappings with least-privilege tools | Sidebar **CF 穿透 / CF Tunnel** panel icon, **Settings → CF Tunnel Studio**, bundle detail page section, `/cf-tunnel-studio` slash command, `cf_tunnel_studio` agent tool | npm package **`cft-studio-dsh`** (source in `packages/dsh-plugin/`) |
-| **Windows Standalone** | Tunnels without DSH running, auto-start at Windows sign-in, pure CLI automation | Unzip → run `CfTunnelStudio.exe` → system tray icon → "Open console" (browser on `127.0.0.1`) or `cf-tunnel.cmd` | [GitHub Releases](https://github.com/donttemos/cft-studio-dsh/releases/latest) (`cf-tunnel-studio-standalone-v1.0.0-win-x64.zip`, bundled `node.exe`) |
+| **Windows Standalone** | Tunnels without DSH running, auto-start at Windows sign-in, pure CLI automation | Unzip → run `CfTunnelStudio.exe` → system tray icon → "Open console" (browser on `127.0.0.1`) or `cf-tunnel.cmd` | [GitHub Releases](https://github.com/donttemos/cft-studio-dsh/releases/latest) (`cf-tunnel-studio-standalone-v1.1.0-win-x64.zip`, bundled `node.exe`) |
 
 Both forms share `~/.cf-tunnel-studio` by default, coordinate through cross-process file locks with heartbeat renewal, and verify process ownership (exact CLI args + data-dir path + Windows `CreationDate` to rule out PID reuse) before touching any `cloudflared` process. Tunnels keep running in the background by default when the UI closes or the plugin reloads.
 
@@ -63,7 +65,7 @@ Or from your profile directory (e.g. `~/.dsh/profiles/desktop`):
 pnpm add cft-studio-dsh
 ```
 
-Enable `cft-studio-dsh`, and the **CF 穿透 / CF Tunnel** icon appears in the left sidebar. You can also install from the release `.tgz` (`cft-studio-dsh-1.0.0.tgz`) or directly from the local directory `packages/dsh-plugin`.
+Enable `cft-studio-dsh`, and the **CF 穿透 / CF Tunnel** icon appears in the left sidebar. You can also install from the release `.tgz` (`cft-studio-dsh-1.1.0.tgz`) or directly from the local directory `packages/dsh-plugin`.
 
 **First-time setup**:
 
@@ -80,7 +82,7 @@ Agent tool: `cf_tunnel_studio` (tokens and secrets are never passed through mode
 
 ### B. Windows standalone
 
-1. Download and unzip `cf-tunnel-studio-standalone-v1.0.0-win-x64.zip` from [GitHub Releases](https://github.com/donttemos/cft-studio-dsh/releases/latest) to a normal folder (e.g. `D:\Tools\cf-tunnel-studio`).
+1. Download and unzip `cf-tunnel-studio-standalone-v1.1.0-win-x64.zip` from [GitHub Releases](https://github.com/donttemos/cft-studio-dsh/releases/latest) to a normal folder (e.g. `D:\Tools\cf-tunnel-studio`).
 2. Run `CfTunnelStudio.exe` and double-click the blue cloud tray icon (or right-click → open console).
 3. The tray menu supports start/stop all tunnels, Windows auto-start toggle, and exit with or without keeping tunnels running.
 
@@ -129,7 +131,7 @@ In **设置与诊断 (Settings & Diagnostics)** open the **「GitHub 版本更�
   ```bash
   cf-tunnel update-check --json
   cf-tunnel update-download --json
-  cf-tunnel update-download --asset cft-studio-dsh-1.0.0.tgz --json
+  cf-tunnel update-download --asset cft-studio-dsh-1.1.0.tgz --json
   ```
   MCP tools `check_update` and `download_update` (waits for verification and returns local paths), as well as DSH tool actions `check_update` and `download_update`, are included.
 
@@ -188,6 +190,21 @@ npm run package
 ```
 
 See `docs/ARCHITECTURE.md` and `docs/VERIFICATION.md` for architecture details and verification reports.
+
+## Changelog
+
+Full history: [CHANGELOG.md](./CHANGELOG.md).
+
+### v1.1.0 (current)
+- **GitHub update check & package download**: semver check with 5-min cache, live progress downloads, automatic SHA-256 verification against `SHA256SUMS.txt` (mismatches deleted; network retries; re-verify local file without re-downloading), Zip Slip-safe isolated extraction, never auto-executes or overwrites running files. Available in UI, CLI (`update-check` / `update-download`), MCP (`check_update` / `download_update`) and DSH agent tool.
+- **One-click Cloudflare web login** (no API Token) with triple-isolated `cert.pem` storage, `login-web` CLI and `cf_web_login` tool.
+- **Local auto-detection & existing credential import**: use local `cert.pem` for tunnel creation & DNS routing, or safely import `~/.cloudflared/<TunnelID>.json` into an isolated directory.
+- **Built-in MCP stdio server** (no built-in LLM): 19 zero-secret tools, extended CLI `--json` commands and DSH `cf_tunnel_studio` tool actions, plus copyable MCP configs in the UI.
+- **Companion navigation** to DSH Tunnel Console (`dsh-tunnel-console`), Chinese-first docs with full English `README.en.md`.
+- **Fix**: resolved permanent slot abdication caused by non-injected `ctx.locale` access (`ctx.get()` + local ErrorBoundary; atomic client bundle writes).
+
+### v1.0.0 (initial release)
+- First dual-form release: domain-to-port mappings, three tunnel sources, DNS conflict protection, incremental remote ingress merge, strict process ownership checks and watchdog auto-healing, shared `~/.cf-tunnel-studio` state.
 
 ## License
 

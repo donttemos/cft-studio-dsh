@@ -830,6 +830,7 @@ var StudioSharedView = (function () {
         h('div', { className: 'cfts-row' },
           st.result.sha256Verified ? K.dotBadge(h, 'ok', L('SHA-256 校验通过', 'SHA-256 verified')) : K.dotBadge(h, 'warn', L('未匹配 SHA256 清单项', 'SHA256 not listed')),
           h('span', { className: 'cfts-small' }, st.result.assetName),
+          !st.result.sha256Verified ? K.btn(h, { size: 'sm', kind: 'outline', disabled: downloading, onClick: () => vm.actions.runVerifyUpdate(st.result.assetName) }, L('重新校验 SHA-256', 'Re-verify SHA-256')) : null,
         ),
         h('div', { className: 'cfts-small cfts-mono cfts-mt8', style: { wordBreak: 'break-all' } }, st.result.filePath),
         st.result.extractedDir ? h('div', { className: 'cfts-small cfts-mono cfts-mt8', style: { wordBreak: 'break-all' } }, `${L('已解压目录', 'Extracted')}: ${st.result.extractedDir}`) : null,
@@ -1950,6 +1951,17 @@ var StudioSharedView = (function () {
           })
           return r
         }, { reload: false })
+      },
+
+      runVerifyUpdate: (assetName) => {
+        void api('downloadUpdate', { assetName: assetName || (updateState && updateState.assetName) || undefined, verifyOnly: true }).then(r => {
+          setUpdateState(prev => ({
+            ...prev, jobId: r.jobId,
+            progress: { percent: 5, message: L('正在重新校验 SHA-256…', 'Re-verifying SHA-256…'), done: false, error: '' },
+          }))
+        }).catch(e => {
+          setUpdateState(prev => ({ ...prev, progress: { percent: 0, message: K.errText(e), done: true, error: K.errText(e) } }))
+        })
       },
 
       runDownloadUpdate: () => {
