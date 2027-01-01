@@ -168,6 +168,14 @@ test('without API Token, local cert.pem mode creates tunnel via --origincert and
   assert.ok(createLine.includes('--credentials-file'), 'create writes credentials into isolated dir via --credentials-file')
   assert.ok(routeLine.includes('--origincert'))
   assert.ok(!routeLine.includes('--overwrite-dns'), 'route dns must NOT pass --overwrite-dns unless explicitly allowed')
+  // Ensure every --config path passed to create and route dns actually existed as a real YAML file on disk.
+  for (const argv of [createLine, routeLine]) {
+    const ci = argv.indexOf('--config')
+    assert.ok(ci >= 0 && ci + 1 < argv.length, '--config flag present in args')
+    const cfgPath = argv[ci + 1]
+    assert.ok(cfgPath.startsWith(ws.dataDir), '--config points into our isolated dataDir (never user config.yml)')
+    assert.ok(fs.existsSync(cfgPath) && fs.readFileSync(cfgPath, 'utf8').includes('loglevel:'), '--config file exists with valid YAML content: ' + cfgPath)
+  }
   assert.deepEqual(hashDirFiles(ws.cfDir), ws.beforeHashes, 'user ~/.cloudflared/config.yml and cert.pem untouched')
 })
 

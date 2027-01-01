@@ -724,6 +724,15 @@ export class TunnelEngine {
     return { cancelled: true, job: this.getJob({ jobId }).job }
   }
 
+  _writeBootstrapConfig(profileId) {
+    const dir = this.runtimeDirForProfile(profileId)
+    fs.mkdirSync(dir, { recursive: true })
+    const p = join(dir, 'bootstrap-command.yml')
+    // Real cloudflared requires an explicitly passed --config path to EXIST as a valid YAML file.
+    writeFileAtomicSync(p, '# cf-tunnel-studio isolated command config (keeps user config.yml untouched)\nloglevel: info\n', 'utf8')
+    return p
+  }
+
   async _createLocalCertTunnel(params = {}) {
     const settings = this.store.getSettings()
     const protocol = validateProtocol(params.protocol, settings.protocol || 'http2')
@@ -743,7 +752,7 @@ export class TunnelEngine {
     const runtimeDir = this.runtimeDirForProfile(profileId)
     fs.mkdirSync(runtimeDir, { recursive: true })
     const targetCredFile = join(runtimeDir, 'credentials.json')
-    const isolatedConfigForCmd = join(runtimeDir, 'bootstrap-command.yml')
+    const isolatedConfigForCmd = this._writeBootstrapConfig(profileId)
     const args = [
       'tunnel', '--origincert', certInfo.path, '--config', isolatedConfigForCmd, '--no-autoupdate',
       'create', '--credentials-file', targetCredFile, '--output', 'json', cloudflareName,
@@ -1754,11 +1763,12 @@ export class TunnelEngine {
         const binInfo = this.getBinaryInfo(fresh)
         const canUseCertDns = Boolean(certPath && binInfo.found && fresh.mode === 'local' && (fresh.dnsMethod !== 'off'))
         if (canUseCertDns && enabled.length) {
+          const bootstrapCfg = this._writeBootstrapConfig(fresh.id)
           const routeHosts = [...new Set(enabled.map(m => normalizeHostname(m.hostname)).filter(Boolean))]
           const resultByHost = new Map()
           for (const hostname of routeHosts) {
             const args = [
-              'tunnel', '--origincert', certPath, '--no-autoupdate',
+              'tunnel', '--origincert', certPath, '--config', bootstrapCfg, '--no-autoupdate',
               'route', 'dns', ...(options.overwriteDns ? ['--overwrite-dns'] : []), fresh.tunnelId, hostname,
             ]
             try {

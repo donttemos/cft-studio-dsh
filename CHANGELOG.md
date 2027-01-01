@@ -6,6 +6,19 @@
 
 ## 中文更新日志
 
+### v1.1.2（2027-01-01，热修复）
+
+- **修复任务栏托盘图标点「退出」后应用不退出**：
+  - 根因：`OnExitKeepTunnelsClick` / `OnExitStopTunnelsClick` 先设置 `exiting = true` 再调用 `ExitApplicationCleanly` → `RunOnUiThread`；而 `RunOnUiThread` 开头为 `if (exiting || ...) return;`，直接短路导致 `ExitThread()`/`Application.Exit()` 永远未执行。同时 `ShutdownBackend` 在 UI 线程同步执行（HTTP 6s + 等待 8s + Kill 3s），退出时界面假死。
+  - 修复：抽取统一 `BeginExit(keepTunnels, updateMenuUi)`，原子防重入标志（`exitStarted`）、立即停止看门狗与定时器、后台工作线程执行 `ShutdownBackend`（5s HTTP + 5s 等待有界两轮）、UI 线程立即响应；`ExitApplicationCleanly` 直接调用线程安全的 `Application.Exit()` + `ExitThread` 派发 + 3s `Environment.Exit(0)` 兜底 + 15s 绝对超时硬退出保护，确保进程退出并释放单实例 Mutex；`Main` 正常结束也调用 `Environment.Exit(0)` 双保险；并发启动中的后端若在 `exiting` 后拉起会立即自行结束。
+  - 外部 `--stop` 改为通过命名 `EventWaitHandle`（按 dataDir 哈希命名）通知托盘宿主执行同一 `BeginExit` 路径，并等待单实例 Mutex 释放（证明完全退出）；无托盘实例时回退 HTTP `shutdownServer`。新增 `--stop`（保留隧道退出）与 `--stop-tunnels`（停止全部隧道退出）命令行参数。
+  - 端到端测试 `scripts/verify-tray.mjs` 新增 4 项真实断言（托盘 EXE exit=0 退出、后端 node 消失、数据目录 0 残留进程、退出后重新启动新实例成功）全部通过，托盘验证断言总数达 **20 / 20 通过**。
+- **修复本地证书一键建隧道报 `open <dataDir>\tunnels\<id>\bootstrap-command.yml: The system cannot find the file specified`**：`_createLocalCertTunnel` 为防止 `cloudflared` 读取用户 `~/.cloudflared/config.yml`，将 `--config` 设为隔离路径 `bootstrap-command.yml` 但未先创建该文件；真实 `cloudflared` 对显式 `--config` 强制要求文件存在而退出报错。
+- **修复方式**：新增 `_writeBootstrapConfig` 先原子写入有效的最小 YAML（`loglevel: info`）再调用 `cloudflared`；`route dns` 同样显式指定该已落盘的隔离 `--config`（连 `route dns` 也彻底不读取用户默认 `config.yml`）。
+- **回归防线**：测试假 `cloudflared` 增加「显式 `--config` 文件不存在即返回非零并打印系统找不到文件错误」的真实行为，并断言 `create`/`route dns` 传入的 `--config` 位于本软件数据目录且真实存在。全量 `npm test` **91 / 91 通过**。
+
+---
+
 ### v1.1.1（2027-01-01，热修复）
 
 - **修复网页一键登录报「证书校验失败：下载的文件不是有效的 X509 证书」**：Cloudflare 官方 `cloudflared tunnel login` 签发的 `cert.pem` 真实格式为 `-----BEGIN ARGO TUNNEL TOKEN-----` 封装的 base64 令牌（非 X.509 `BEGIN CERTIFICATE`）。原代码硬编码检查 X.509 头与 `length < 200` 误判了真实证书。现统一由 `validateCertPemContent` 校验：支持 `ARGO TUNNEL TOKEN` / Cloudflare PEM 块、X.509 `BEGIN CERTIFICATE` PEM 块、JSON/base64 令牌包（检查 base64 解码长度≥32 字节），同时仍能拦截 HTML 错误页等损坏响应。
@@ -68,6 +81,13 @@
 ---
 
 ## English Changelog
+
+### v1.1.2 (2027-01-01, hotfix)
+
+- **Fixed tray icon Exit not terminating the app**: `OnExit*` handlers set `exiting = true` before `ExitApplicationCleanly()` -> `RunOnUiThread`, whose guard `if (exiting) return;` skipped `ExitThread()`/`Application.Exit()` entirely. Introduced a unified, non-blocking `BeginExit` path (shared by tray menu items and the new `--stop` / `--stop-tunnels` CLI commands via a named `EventWaitHandle`) with `Application.Exit()` plus hard-exit `Environment.Exit(0)` fallbacks and guaranteed mutex release. Verified end-to-end with real EXE tests (tray exit=0, backend node gone, zero leftover processes, clean restart afterwards; 20/20 tray assertions pass).
+- **Fixed `open ...\bootstrap-command.yml: The system cannot find the file specified` on local-cert tunnel creation**: `--config` was pointed at an isolated path without creating the file first; real `cloudflared` requires explicit `--config` files to exist. Now `_writeBootstrapConfig` atomically writes a minimal valid YAML config before `tunnel create` and `route dns` (still isolated from the user's own `config.yml`), and the test fake enforces explicit `--config` existence. All 91/91 unit tests pass.
+
+---
 
 ### v1.1.1 (2027-01-01, hotfix)
 

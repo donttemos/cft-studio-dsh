@@ -6,7 +6,7 @@
 
 - 单元 + 集成 + 评审回归测试（含本地凭证、MCP stdio、网页登录与 GitHub 更新专项）：**91 / 91 全部通过（exit code 0）**。
 - 真实无头 Edge 浏览器 + DSH Host/Client 全链路验证：**独立软件 16 项 + 插件 Host/Client 21 项全部通过，0 未捕获 JS 异常**（`UI_BROWSER_VERIFICATION=PASS`）。
-- 独立托盘宿主 EXE 真实端到端测试：**16 / 16 断言通过（`TRAY_VERIFICATION=PASS`）**。
+- 独立托盘宿主 EXE 真实端到端测试：**20 / 20 断言通过（含退出后托盘与后端彻底消失、互斥锁释放重启测试，`TRAY_VERIFICATION=PASS`）**。
 - 真实 Cloudflare 命名隧道 + 域名映射公网 E2E：**PASS**（公网 HTTPS 成功返回本地源站内容）。
 - 发行包（`release/` 下 ZIP / TGZ）均经过**实际解压验证**：解压独立包用内置 `runtime/node.exe` 直接执行 `cli.mjs status` 正常输出；解压插件 tgz 后动态 `import` Host 入口确认 `apply` 与 `inject` 导出正常。
 
@@ -96,6 +96,12 @@
 - **安全解压（修复 Windows PowerShell 5.1 兼容性问题）**：测试中发现 Windows 自带 PowerShell 5.1 `Expand-Archive` 会调用 .NET Framework 4.8 不存在的 3 参重载导致 `MethodCountCouldNotFindBest` 失败；改为 `[System.IO.Compression.ZipFile]::OpenRead` 逐条目 `ExtractToFile` 解压，并使用 Base64 `-EncodedCommand` 传参消除转义问题，同时增加 **Zip Slip 路径越界防护**。
 - **全链路接口**：UI 卡片「GitHub 版本更新检测与下载」（资产下拉推荐、百分比进度、SHA256 徽标、打开所在目录仅限 updates 目录内、历史下载回执列表）；CLI `update-check` / `update-download`；MCP 第 18、19 个工具 `check_update` / `download_update`（同步等待完成并返回本地路径）；DSH Agent 工具 `check_update` / `download_update`；`openUpdateFolder` 禁止 Agent 工具调用弹窗且限制目录在 `<dataDir>/updates` 内。
 - **验证结果**：`tests/update-github.test.mjs` 8 组测试全部通过（含本地模拟 GitHub API + 真实 ZIP 打包/解压/校验、损坏文件删除测试、模拟前两次 TCP 连接超时的自动重试与 `verifyOnly` 免重下重校验）；`verify-ui.mjs` 卡片断言通过；**真实 GitHub Release 端到端实测**：从真实 GitHub CDN 下载最新 `cft-studio-dsh-1.0.0.tgz`（149,298 字节），自动拉取 Release `SHA256SUMS.txt` 完成 SHA-256 校验通过且与本地构建哈希完全一致（`sha256Verified: true, hashMatchesLocalBuild: true`）；全量 `npm test` **89 / 89 通过**；`verify-tray.mjs` 托盘回归 `PASS`。另针对 Node undici 内置 10 秒 TCP 连接超时限制补充了 3 次连接重试与 2 次流下载重连机制。
+
+## 附：v1.1.2 托盘退出与 `--config` 引导文件修复验证（2027-01-01 追加）
+
+- **托盘退出 bug 根因**：`TrayHost.cs` 的 `OnExitKeepTunnelsClick` 先置 `exiting = true` 再调 `ExitApplicationCleanly` → `RunOnUiThread`，后者开头 `if (exiting) return` 直接返回，导致 WinForms 消息循环永不退出（后端被停掉后托盘 EXE 成为无响应的幽灵进程）。
+- **修复与命令行统一**：`BeginExit` 在后台线程执行后端关闭，UI 线程立即退出菜单；`Application.Exit()` + `ExitThread` + 3s/15s 两层 `Environment.Exit(0)` 兜底；`--stop` / `--stop-tunnels` 通过命名 `EventWaitHandle` 触发同一 `BeginExit` 并等待单实例 Mutex 释放。
+- **实测结果**：`verify-tray.mjs` 编译运行真实 EXE 新增 4 项退出断言（托盘进程 exit=0 退出、后端 node 退出、数据目录 0 残留进程、重启新实例正常）全部通过，托盘测试 **20/20 `TRAY_VERIFICATION=PASS`**；`--config` 严格存在性假程序测试下 `npm test` **91/91 通过**。
 
 ## 附：截图文件（已随发行包收录于 release/screenshots/）
 - `standalone-mappings-light.png`：独立软件浅色主题「域名端口映射」主界面

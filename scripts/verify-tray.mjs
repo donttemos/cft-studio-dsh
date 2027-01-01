@@ -105,6 +105,40 @@ try {
   }
   assert(Boolean(rtAfterRestart && rtAfterRestart.pid !== firstNodePid), `看门狗检测到后端退出后自动恢复新实例（新 PID ${rtAfterRestart && rtAfterRestart.pid}）`)
 
+  // Exit regression: exiting via --stop (same BeginExit path as tray menu exit) must terminate BOTH tray EXE and backend node.
+  const origTrayPid = trayProc.pid
+  const trayExitPromise = new Promise(resolve => {
+    const t = setTimeout(() => resolve('timeout'), 18000)
+    trayProc.once('exit', code => { clearTimeout(t); resolve(code) })
+  })
+  execFileSync(exePath, ['--stop', '--data-dir', dataDir], { encoding: 'utf8', timeout: 30000, windowsHide: true })
+  const trayExitResult = await trayExitPromise
+  assert(trayExitResult !== 'timeout' && trayExitResult === 0, `点击退出路径后托盘宿主 EXE 进程彻底退出（PID ${origTrayPid}, exit=${trayExitResult}）`)
+
+  let nodeGone = false
+  for (let i = 0; i < 30; i++) {
+    try { process.kill(rtAfterRestart.pid, 0); await sleep(200) } catch { nodeGone = true; break }
+  }
+  assert(nodeGone, '退出后对应后端 node.exe 进程也已退出（未被孤立保留）')
+  const afterExitProcs = findProcessesByDataDir()
+  assert(afterExitProcs.length === 0, `退出后该数据目录无任何残留托盘/后端进程（实际 ${afterExitProcs.length}）`)
+
+  // Clean restart after exit proves mutex released and state not corrupted.
+  const trayProc2 = spawn(exePath, ['--background', '--data-dir', dataDir], { windowsHide: true, stdio: 'ignore' })
+  trayProc = trayProc2
+  let rt2 = null
+  for (let i = 0; i < 80; i++) {
+    await sleep(250)
+    const cur = readRuntime()
+    if (cur && cur.pid && cur.pid !== rtAfterRestart.pid) {
+      const ok = await fetch(`${cur.url}/api/action`, { method: 'POST', headers: { Authorization: `Bearer ${cur.key}`, 'content-type': 'application/json' }, body: JSON.stringify({ action: 'status', params: {} }) }).then(r => r.json()).catch(() => null)
+      if (ok && ok.ok) { rt2 = cur; break }
+    }
+  }
+  assert(Boolean(rt2 && rt2.pid !== rtAfterRestart.pid), '退出后重新启动新实例正常拉起后端并释放互斥锁（无单实例残留锁）')
+  execFileSync(exePath, ['--stop', '--data-dir', dataDir], { encoding: 'utf8', timeout: 30000, windowsHide: true })
+  await sleep(500)
+
   console.log('TRAY_VERIFICATION=PASS')
 } finally {
   const procs = findProcessesByDataDir()

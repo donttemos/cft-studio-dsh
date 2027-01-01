@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -51,9 +51,9 @@ namespace CfTunnelStudio.TrayHost
             string dataDir = TrayPaths.NormalizeFullPath(options.DataDir);
             TrayPaths.EnsureDataDirectories(dataDir);
 
-            if (options.Stop)
+            if (options.Stop || options.StopTunnels)
             {
-                return TrayHostContext.RunStopCommand(dataDir) ? 0 : 1;
+                return TrayHostContext.RunStopCommand(dataDir, options.StopTunnels) ? 0 : 1;
             }
 
             string mutexName = BuildMutexName(dataDir);
@@ -89,6 +89,7 @@ namespace CfTunnelStudio.TrayHost
                     context.Cleanup();
                     context.Dispose();
                 }
+                Environment.Exit(0);
                 return 0;
             }
             catch (Exception ex)
@@ -113,19 +114,7 @@ namespace CfTunnelStudio.TrayHost
 
         private static string BuildMutexName(string dataDir)
         {
-            string normalized = Path.GetFullPath(dataDir).ToLowerInvariant();
-            string hex;
-            using (SHA256 sha = SHA256.Create())
-            {
-                byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(normalized));
-                StringBuilder sb = new StringBuilder(hash.Length * 2);
-                for (int i = 0; i < hash.Length; i++)
-                {
-                    sb.Append(hash[i].ToString("x2", CultureInfo.InvariantCulture));
-                }
-                hex = sb.ToString();
-            }
-            return "Local\\CfTunnelStudio-" + hex.Substring(0, 24);
+            return "Local\\CfTunnelStudio-" + TrayPaths.ComputeDataDirHash(dataDir);
         }
     }
 
@@ -134,6 +123,7 @@ namespace CfTunnelStudio.TrayHost
         public bool Background;
         public bool NoOpen;
         public bool Stop;
+        public bool StopTunnels;
         public string DataDir;
 
         public static CliOptions Parse(string[] args)
@@ -156,6 +146,11 @@ namespace CfTunnelStudio.TrayHost
                     else if (string.Equals(a, "--stop", StringComparison.OrdinalIgnoreCase))
                     {
                         opt.Stop = true;
+                    }
+                    else if (string.Equals(a, "--stop-tunnels", StringComparison.OrdinalIgnoreCase))
+                    {
+                        opt.Stop = true;
+                        opt.StopTunnels = true;
                     }
                     else if (string.Equals(a, "--data-dir", StringComparison.OrdinalIgnoreCase))
                     {
@@ -202,6 +197,26 @@ namespace CfTunnelStudio.TrayHost
 
     internal static class TrayPaths
     {
+        public static string ComputeDataDirHash(string dataDir)
+        {
+            string normalized = Path.GetFullPath(dataDir).ToLowerInvariant();
+            using (SHA256 sha = SHA256.Create())
+            {
+                byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(normalized));
+                StringBuilder sb = new StringBuilder(48);
+                for (int i = 0; i < hash.Length; i++)
+                {
+                    sb.Append(hash[i].ToString("x2", CultureInfo.InvariantCulture));
+                }
+                return sb.ToString().Substring(0, 24);
+            }
+        }
+
+        public static string GetExitEventName(string dataDir)
+        {
+            return "Local\\CfTunnelStudioExit-" + ComputeDataDirHash(dataDir);
+        }
+
         public static string NormalizeFullPath(string path)
         {
             return Path.GetFullPath(Environment.ExpandEnvironmentVariables(path.Trim('"').Trim()));
@@ -464,6 +479,10 @@ namespace CfTunnelStudio.TrayHost
         private System.Windows.Forms.Timer watchdogTimer;
         private Control uiInvoker;
 
+        private readonly object exitSync = new object();
+        private bool exitStarted;
+        private EventWaitHandle exitEvent;
+
         private volatile bool exiting;
         private volatile bool cleanupDone;
         private volatile Process child;
@@ -499,6 +518,7 @@ namespace CfTunnelStudio.TrayHost
             WriteTrayLog("=== 托盘宿主启动，dataDir=" + this.dataDir + " ===", false);
 
             BuildTrayComponents();
+            StartExitSignalListener();
 
             onApplicationExitHandler = new EventHandler(OnApplicationExit);
             Application.ApplicationExit += onApplicationExitHandler;
@@ -749,6 +769,14 @@ namespace CfTunnelStudio.TrayHost
                     }
 
                     child = proc;
+                    if (exiting)
+                    {
+                        // Exit was requested while this launch was starting: never leave a new backend running.
+                        try { if (!proc.HasExited) proc.Kill(); } catch { }
+                        try { proc.Dispose(); } catch { }
+                        child = null;
+                        return;
+                    }
                     statusOverride = null;
                     lastStartError = string.Empty;
                     WriteTrayLog("后端进程已启动，PID=" + proc.Id.ToString(CultureInfo.InvariantCulture), false);
@@ -1489,20 +1517,16 @@ namespace CfTunnelStudio.TrayHost
 
         private void OnExitKeepTunnelsClick(object sender, EventArgs e)
         {
-            exiting = true;
-            try
-            {
-                ShutdownBackend(true);
-            }
-            catch (Exception ex)
-            {
-                WriteTrayLog("退出时关闭后端异常：" + ex.Message, true);
-            }
-            ExitApplicationCleanly();
+            BeginExit(true, true);
         }
 
         private void OnExitStopTunnelsClick(object sender, EventArgs e)
         {
+            lock (exitSync)
+            {
+                if (exitStarted) return;
+            }
+
             DialogResult r = MessageBox.Show(
                 "确定退出并停止全部隧道吗？\r\n\r\n这将会中断当前所有隧道的公网访问（隧道进程将被关闭）。",
                 "退出并停止全部隧道",
@@ -1515,16 +1539,68 @@ namespace CfTunnelStudio.TrayHost
                 return;
             }
 
-            exiting = true;
-            try
+            BeginExit(false, true);
+        }
+
+        /**
+         * Unified, race-safe exit path shared by BOTH tray menu items and external --stop signal.
+         * - Never blocks the UI thread with network/process waits.
+         * - Always terminates the WinForms message loop AND guarantees Environment.Exit(0) fallback.
+         */
+        public void BeginExit(bool keepTunnels, bool updateMenuUi)
+        {
+            lock (exitSync)
             {
-                ShutdownBackend(false);
+                if (exitStarted)
+                {
+                    return;
+                }
+                exitStarted = true;
+                exiting = true;
             }
-            catch (Exception ex)
+
+            try { WriteTrayLog("开始执行退出流程 keepTunnels=" + keepTunnels.ToString().ToLowerInvariant(), false); } catch { }
+
+            if (updateMenuUi)
             {
-                WriteTrayLog("退出时停止隧道异常：" + ex.Message, true);
+                RunOnUiThread(delegate
+                {
+                    try
+                    {
+                        if (watchdogTimer != null) watchdogTimer.Stop();
+                        if (exitKeepItem != null) exitKeepItem.Enabled = false;
+                        if (exitStopItem != null) exitStopItem.Enabled = false;
+                        if (notifyIcon != null) notifyIcon.Text = "CF Tunnel Studio - 正在退出…";
+                    }
+                    catch { }
+                });
             }
-            ExitApplicationCleanly();
+
+            // Absolute hard-exit watchdog (15s ceiling even if anything below wedges).
+            Thread hardGuard = new Thread(delegate()
+            {
+                Thread.Sleep(15000);
+                Environment.Exit(0);
+            });
+            hardGuard.IsBackground = true;
+            hardGuard.Name = "CfTunnelStudio.ExitHardGuard";
+            hardGuard.Start();
+
+            Thread worker = new Thread(delegate()
+            {
+                try
+                {
+                    ShutdownBackend(keepTunnels);
+                }
+                catch (Exception ex)
+                {
+                    try { WriteTrayLog("退出时关闭后端异常：" + ex.Message, true); } catch { }
+                }
+                ExitApplicationCleanly();
+            });
+            worker.IsBackground = true;
+            worker.Name = "CfTunnelStudio.ExitWorker";
+            worker.Start();
         }
 
         public void ShutdownBackend(bool keepTunnels)
@@ -1555,59 +1631,121 @@ namespace CfTunnelStudio.TrayHost
                 {
                     string ignoredError;
                     SendHttpPost("http://127.0.0.1:" + rt.Port.ToString(CultureInfo.InvariantCulture) + "/api/action",
-                        rt.Key, bodyJson, 6000, out ignoredError);
+                        rt.Key, bodyJson, 5000, out ignoredError);
                 }
             }
 
-            // Wait up to 8 seconds for child to exit; force-kill only this child process afterwards.
-            DateTime deadline = DateTime.UtcNow.AddSeconds(8);
-            while (IsProcessAlive(proc) && DateTime.UtcNow < deadline)
+            // Two bounded passes handle any concurrent child reference update without hanging.
+            for (int pass = 0; pass < 2; pass++)
             {
-                try
+                proc = child;
+                DateTime deadline = DateTime.UtcNow.AddSeconds(5);
+                while (IsProcessAlive(proc) && DateTime.UtcNow < deadline)
                 {
-                    if (proc.WaitForExit(200))
+                    try
                     {
-                        break;
+                        if (proc.WaitForExit(150))
+                        {
+                            break;
+                        }
+                    }
+                    catch
+                    {
+                        Thread.Sleep(150);
                     }
                 }
-                catch
+
+                if (proc != null && ReferenceEquals(child, proc) && IsProcessAlive(proc))
                 {
-                    Thread.Sleep(200);
+                    try
+                    {
+                        if (!proc.HasExited)
+                        {
+                            WriteTrayLog("后端未在 5 秒内退出，Kill 后端子进程 PID=" + proc.Id.ToString(CultureInfo.InvariantCulture), true);
+                            proc.Kill();
+                            proc.WaitForExit(2000);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        WriteTrayLog("Kill 子进程失败：" + ex.Message, true);
+                    }
+                }
+
+                if (!IsProcessAlive(child))
+                {
+                    break;
                 }
             }
+        }
 
-            if (proc != null && ReferenceEquals(child, proc) && IsProcessAlive(proc))
+        private void StartExitSignalListener()
+        {
+            try
             {
-                try
+                bool createdNew;
+                exitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, TrayPaths.GetExitEventName(dataDir), out createdNew);
+                Thread t = new Thread(delegate()
                 {
-                    if (!proc.HasExited)
+                    while (true)
                     {
-                        WriteTrayLog("后端未在 8 秒内退出，Kill 子进程 PID=" + proc.Id.ToString(CultureInfo.InvariantCulture), true);
-                        proc.Kill();
-                        proc.WaitForExit(3000);
+                        bool signaled = false;
+                        try
+                        {
+                            signaled = exitEvent.WaitOne(1000, false);
+                        }
+                        catch
+                        {
+                            return; // handle disposed during cleanup
+                        }
+                        if (signaled)
+                        {
+                            BeginExit(true, false);
+                            return;
+                        }
                     }
-                }
-                catch (Exception ex)
-                {
-                    WriteTrayLog("Kill 子进程失败：" + ex.Message, true);
-                }
+                });
+                t.IsBackground = true;
+                t.Name = "CfTunnelStudio.ExitSignal";
+                t.Start();
+            }
+            catch
+            {
+                exitEvent = null;
             }
         }
 
         private void ExitApplicationCleanly()
         {
-            RunOnUiThread(delegate
+            try
             {
-                try
+                // Thread-safe WinForms API: asks the message loop to terminate and fires ApplicationExit
+                // (which runs Cleanup on the UI thread), then lets Main release the mutex.
+                Application.Exit();
+            }
+            catch { }
+
+            try
+            {
+                if (uiInvoker != null && !uiInvoker.IsDisposed && uiInvoker.IsHandleCreated)
                 {
-                    Cleanup();
-                    ExitThread();
+                    uiInvoker.BeginInvoke(new MethodInvoker(delegate
+                    {
+                        try { ExitThread(); } catch { }
+                    }));
                 }
-                catch
-                {
-                    Application.Exit();
-                }
+            }
+            catch { }
+
+            // Ultimate fallback if a modal dialog or stuck message pump blocks Application.Exit.
+            Thread fallback = new Thread(delegate()
+            {
+                Thread.Sleep(3000);
+                Environment.Exit(0);
             });
+            fallback.IsBackground = true;
+            fallback.Name = "CfTunnelStudio.ExitFallback";
+            fallback.Start();
         }
 
         private void OnApplicationExit(object sender, EventArgs e)
@@ -1685,6 +1823,16 @@ namespace CfTunnelStudio.TrayHost
             }
             catch { }
 
+            try
+            {
+                if (exitEvent != null)
+                {
+                    exitEvent.Dispose();
+                    exitEvent = null;
+                }
+            }
+            catch { }
+
             lock (logLock)
             {
                 try
@@ -1717,7 +1865,7 @@ namespace CfTunnelStudio.TrayHost
 
         private void RunOnUiThread(MethodInvoker action)
         {
-            if (exiting || uiInvoker == null || uiInvoker.IsDisposed)
+            if (uiInvoker == null || uiInvoker.IsDisposed)
             {
                 return;
             }
@@ -1745,16 +1893,64 @@ namespace CfTunnelStudio.TrayHost
             catch { }
         }
 
-        public static bool RunStopCommand(string dataDir)
+        public static bool RunStopCommand(string dataDir, bool stopTunnels)
         {
+            bool keepTunnels = !stopTunnels;
+            // 1. Signal running tray host via named event -> invokes the exact same BeginExit path as menu click.
+            try
+            {
+                bool createdNew;
+                string evName = TrayPaths.GetExitEventName(dataDir);
+                using (EventWaitHandle ev = new EventWaitHandle(false, EventResetMode.AutoReset, evName, out createdNew))
+                {
+                    if (!createdNew)
+                    {
+                        ev.Set();
+                        // Wait until tray process releases its single-instance mutex (proves full exit).
+                        string mutexName = "Local\\CfTunnelStudio-" + TrayPaths.ComputeDataDirHash(dataDir);
+                        DateTime deadline = DateTime.UtcNow.AddSeconds(15);
+                        bool released = false;
+                        while (DateTime.UtcNow < deadline)
+                        {
+                            try
+                            {
+                                using (Mutex m = new Mutex(false, mutexName))
+                                {
+                                    bool got = false;
+                                    try { got = m.WaitOne(150, false); }
+                                    catch (AbandonedMutexException) { got = true; }
+                                    if (got)
+                                    {
+                                        try { m.ReleaseMutex(); } catch { }
+                                        released = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            catch (WaitHandleCannotBeOpenedException)
+                            {
+                                released = true;
+                                break;
+                            }
+                        }
+                        return released;
+                    }
+                }
+            }
+            catch
+            {
+                // Fall through to HTTP-only backend shutdown below.
+            }
+
+            // 2. Fallback when no tray host owns the exit event (e.g. standalone server started without tray).
             RuntimeInfo rt = TrayPaths.ReadRuntime(dataDir);
             if (rt == null || rt.Port <= 0)
             {
-                // No known running backend; treat as already stopped.
                 return true;
             }
 
-            string body = "{\"action\":\"shutdownServer\",\"params\":{\"keepTunnels\":false}}";
+            string body = "{\"action\":\"shutdownServer\",\"params\":{\"keepTunnels\":"
+                + (keepTunnels ? "true" : "false") + "}}";
             string err;
             string resp = PostActionToRuntime(dataDir, rt, body, 6000, out err);
             return resp != null || string.IsNullOrEmpty(err);

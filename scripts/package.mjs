@@ -60,8 +60,9 @@ const quickStandaloneReadme = `# CF Tunnel Studio 独立软件（Windows 便携�
 - 打开管理控制台：自动带上当前会话密钥打开浏览器。
 - 启动全部隧道 / 停止全部隧道：批量控制已配置的隧道。
 - 开机自动启动：切换 Windows 登录后后台自启（勾选状态与设置页同步）。
-- 退出（隧道保持后台运行）：关闭本管理器，已启动的隧道继续在后台提供穿透。
-- 退出并停止全部隧道：先停止本软件启动的所有隧道再退出（会有确认弹窗）。
+- 退出（隧道保持后台运行）：关闭托盘与管理后端（进程彻底退出），已启动的隧道继续在后台提供穿透。
+- 退出并停止全部隧道：先停止本软件启动的所有隧道再彻底退出（会有确认弹窗）。
+- 命令行退出：也可执行 CfTunnelStudio.exe --stop（保留隧道退出）或 CfTunnelStudio.exe --stop-tunnels（停止全部隧道退出）。
 
 ## 与 DSH 插件共享配置
 
@@ -152,3 +153,4 @@ fs.writeFileSync(path.join(releaseDir, 'manifest.json'), `${JSON.stringify({ ver
 fs.rmSync(stageRoot, { recursive: true, force: true })
 for (const m of manifest) console.log(`  ${m.file}  ${(m.bytes / 1024 / 1024).toFixed(2)} MB  sha256=${m.sha256.slice(0, 16)}…`)
 console.log('[package] 全部完成 → ' + releaseDir)
+

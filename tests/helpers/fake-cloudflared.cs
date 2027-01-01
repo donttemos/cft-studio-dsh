@@ -22,6 +22,14 @@ public class FakeCloudflared {
                 Console.WriteLine("cloudflared version 2026.99.0 (fake-test-build)");
                 return 0;
             }
+            // Match real cloudflared: an explicitly specified --config path MUST exist on disk,
+            // otherwise cloudflared fails with `open <path>: The system cannot find the file specified.`
+            string explicitCfg = GetOpt(args, "--config", "");
+            if (explicitCfg != "" && !File.Exists(explicitCfg)) {
+                Console.Error.WriteLine("open " + explicitCfg + ": The system cannot find the file specified.");
+                Console.Error.Flush();
+                return 2;
+            }
             string cmdLog = Environment.GetEnvironmentVariable("FAKE_CMD_LOG") ?? "";
             if (cmdLog != "" && (Array.IndexOf(args, "create") >= 0 || (Array.IndexOf(args, "route") >= 0 && Array.IndexOf(args, "dns") >= 0))) {
                 try { File.AppendAllText(cmdLog, string.Join("\u001f", args) + "\n"); } catch {}

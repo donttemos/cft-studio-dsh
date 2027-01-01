@@ -5,7 +5,7 @@
 > A **Cloudflare Tunnel** management tool that maps **public domains** to **specific local ports (or LAN device ports)**.
 > One shared core engine, two delivery forms: a **DSH plugin (npm package `cft-studio-dsh`)** and a **Windows standalone tray app (tray host + browser console + CLI with a bundled Node.js runtime — zero environment setup)**.
 >
-> Current version: **v1.1.1** (full history in [CHANGELOG.md](./CHANGELOG.md))
+> Current version: **v1.1.2** (full history in [CHANGELOG.md](./CHANGELOG.md))
 
 [![npm version](https://img.shields.io/npm/v/cft-studio-dsh?label=npm%3A%20cft-studio-dsh)](https://www.npmjs.com/package/cft-studio-dsh)
 [![GitHub release](https://img.shields.io/github/v/release/donttemos/cft-studio-dsh)](https://github.com/donttemos/cft-studio-dsh/releases)
@@ -37,7 +37,7 @@ This project is a companion to the author's **DSH intranet tunnel plugin, DSH Tu
 | Form | Best for | Entry points | How to get it |
 | --- | --- | --- | --- |
 | **DSH Plugin** (npm: `cft-studio-dsh`) | Manage tunnels inside DSH and let the agent query or manage mappings with least-privilege tools | Sidebar **CF 穿透 / CF Tunnel** panel icon, **Settings → CF Tunnel Studio**, bundle detail page section, `/cf-tunnel-studio` slash command, `cf_tunnel_studio` agent tool | npm package **`cft-studio-dsh`** (source in `packages/dsh-plugin/`) |
-| **Windows Standalone** | Tunnels without DSH running, auto-start at Windows sign-in, pure CLI automation | Unzip → run `CfTunnelStudio.exe` → system tray icon → "Open console" (browser on `127.0.0.1`) or `cf-tunnel.cmd` | [GitHub Releases](https://github.com/donttemos/cft-studio-dsh/releases/latest) (`cf-tunnel-studio-standalone-v1.1.1-win-x64.zip`, bundled `node.exe`) |
+| **Windows Standalone** | Tunnels without DSH running, auto-start at Windows sign-in, pure CLI automation | Unzip → run `CfTunnelStudio.exe` → system tray icon → "Open console" (browser on `127.0.0.1`) or `cf-tunnel.cmd` | [GitHub Releases](https://github.com/donttemos/cft-studio-dsh/releases/latest) (`cf-tunnel-studio-standalone-v1.1.2-win-x64.zip`, bundled `node.exe`) |
 
 Both forms share `~/.cf-tunnel-studio` by default, coordinate through cross-process file locks with heartbeat renewal, and verify process ownership (exact CLI args + data-dir path + Windows `CreationDate` to rule out PID reuse) before touching any `cloudflared` process. Tunnels keep running in the background by default when the UI closes or the plugin reloads.
 
@@ -65,7 +65,7 @@ Or from your profile directory (e.g. `~/.dsh/profiles/desktop`):
 pnpm add cft-studio-dsh
 ```
 
-Enable `cft-studio-dsh`, and the **CF 穿透 / CF Tunnel** icon appears in the left sidebar. You can also install from the release `.tgz` (`cft-studio-dsh-1.1.1.tgz`) or directly from the local directory `packages/dsh-plugin`.
+Enable `cft-studio-dsh`, and the **CF 穿透 / CF Tunnel** icon appears in the left sidebar. You can also install from the release `.tgz` (`cft-studio-dsh-1.1.2.tgz`) or directly from the local directory `packages/dsh-plugin`.
 
 **First-time setup**:
 
@@ -82,7 +82,7 @@ Agent tool: `cf_tunnel_studio` (tokens and secrets are never passed through mode
 
 ### B. Windows standalone
 
-1. Download and unzip `cf-tunnel-studio-standalone-v1.1.1-win-x64.zip` from [GitHub Releases](https://github.com/donttemos/cft-studio-dsh/releases/latest) to a normal folder (e.g. `D:\Tools\cf-tunnel-studio`).
+1. Download and unzip `cf-tunnel-studio-standalone-v1.1.2-win-x64.zip` from [GitHub Releases](https://github.com/donttemos/cft-studio-dsh/releases/latest) to a normal folder (e.g. `D:\Tools\cf-tunnel-studio`).
 2. Run `CfTunnelStudio.exe` and double-click the blue cloud tray icon (or right-click → open console).
 3. The tray menu supports start/stop all tunnels, Windows auto-start toggle, and exit with or without keeping tunnels running.
 
@@ -131,7 +131,7 @@ In **设置与诊断 (Settings & Diagnostics)** open the **「GitHub 版本更�
   ```bash
   cf-tunnel update-check --json
   cf-tunnel update-download --json
-  cf-tunnel update-download --asset cft-studio-dsh-1.1.1.tgz --json
+  cf-tunnel update-download --asset cft-studio-dsh-1.1.2.tgz --json
   ```
   MCP tools `check_update` and `download_update` (waits for verification and returns local paths), as well as DSH tool actions `check_update` and `download_update`, are included.
 
@@ -195,7 +195,10 @@ See `docs/ARCHITECTURE.md` and `docs/VERIFICATION.md` for architecture details a
 
 Full history: [CHANGELOG.md](./CHANGELOG.md).
 
-### v1.1.1 (current · hotfix)
+### v1.1.2 (current · hotfix)
+- **Fixed tray icon Exit not closing the app** AND **`open ...\bootstrap-command.yml: The system cannot find the file specified` during local-cert tunnel creation**: real `cloudflared` requires explicit `--config` files to exist on disk (now written atomically beforehand). For tray exit, the old code set `exiting = true` before `RunOnUiThread` (which returned early on `exiting`), so the message loop never exited; now both menu items and `CfTunnelStudio.exe --stop` / `--stop-tunnels` share a non-blocking, guaranteed `BeginExit` shutdown path.
+
+### v1.1.1 (hotfix)
 - **Fixed “downloaded file is not a valid X509 certificate” on web login**: official `cloudflared tunnel login` writes `cert.pem` wrapped in `-----BEGIN ARGO TUNNEL TOKEN-----` PEM armor, not X.509 `BEGIN CERTIFICATE`. Validation now accepts ARGO TUNNEL TOKEN, X.509 PEM and token bundles (while still rejecting corrupt/HTML payloads).
 - **Guaranteed cert rollback on failure**: any failed or cancelled login restores a previous working certificate if present.
 - If you hit this error on `v1.1.0`, your downloaded cert is likely already saved at `<dataDir>/cloudflare-login/cert.pem` — after upgrading to `v1.1.1`, the Local Auto-Detect card recognizes it as usable without logging in again.
