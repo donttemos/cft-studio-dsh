@@ -8,7 +8,7 @@ import { TunnelEngine } from '../src/core/engine.js'
 import { createDispatcher } from '../src/api/dispatch.js'
 import { ensureFakeCloudflared } from './helpers/fake-bin.mjs'
 
-const LOGIN_ENV_KEYS = ['FAKE_LOGIN_MODE', 'FAKE_IGNORE_ORIGINCERT', 'FAKE_LOGIN_URL', 'FAKE_LOGIN_EVIL_URL', 'FAKE_CMD_LOG']
+const LOGIN_ENV_KEYS = ['FAKE_LOGIN_MODE', 'FAKE_IGNORE_ORIGINCERT', 'FAKE_LOGIN_URL', 'FAKE_LOGIN_EVIL_URL', 'FAKE_LOGIN_CORRUPT_CERT', 'FAKE_CMD_LOG']
 function clearLoginEnv() {
   for (const k of LOGIN_ENV_KEYS) delete process.env[k]
 }
@@ -22,7 +22,7 @@ function makeEnv(t) {
   // Simulate user's pre-existing ~/.cloudflared/cert.pem with a sentinel value that must NEVER be modified.
   const userRealCert = path.join(userHomeCf, 'cert.pem')
   fs.writeFileSync(userRealCert, 'USER_PRE_EXISTING_CERTIFICATE_SENTINEL_NEVER_TOUCH', 'utf8')
-  t.after(() => { clearLoginEnv(); try { fs.rmSync(base, { recursive: true, force: true }) } catch {} })
+  t.after(() => { clearLoginEnv(); try { fs.rmSync(base, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 }) } catch {} })
   return { base, dataDir, cfDir: userHomeCf, userRealCert }
 }
 
@@ -69,6 +69,8 @@ test('web login downloads cert into isolated folder, extracts URL despite ANSI c
   assert.equal(done.percent, 100)
   assert.equal(done.result.certPath, engine.managedLoginCertPath())
   assert.ok(done.message.includes('cert.pem'))
+  const writtenCert = fs.readFileSync(engine.managedLoginCertPath(), 'utf8')
+  assert.ok(writtenCert.includes('-----BEGIN ARGO TUNNEL TOKEN-----'), 'test exercises real Cloudflare ARGO TUNNEL TOKEN cert format')
 
   // Cert exists in isolated folder, valid PEM marker, and detection auto-picks managed login cert.
   assert.ok(fs.existsSync(engine.managedLoginCertPath()))
@@ -85,6 +87,34 @@ test('web login downloads cert into isolated folder, extracts URL despite ANSI c
   const argsLine = fs.readFileSync(logFile, 'utf8').trim().split('\n')[0].split('\u001f')
   assert.ok(argsLine.includes('login'))
   assert.ok(argsLine.includes('--origincert'))
+})
+
+test('corrupt non-certificate HTML download is rejected as invalid and restores prior working cert', async t => {
+  const ws = makeEnv(t)
+  const engine = await makeEngine(ws)
+  t.after(async () => { await engine.dispose({ keepTunnels: false }) })
+
+  const oldPem = '-----BEGIN ARGO TUNNEL TOKEN-----\n' + Buffer.from('{"zoneID":"old-valid-zone","apiToken":"old-valid-api-token-secret-12345678901234567890"}').toString('base64') + '\n-----END ARGO TUNNEL TOKEN-----\n'
+  fs.mkdirSync(path.dirname(engine.managedLoginCertPath()), { recursive: true })
+  fs.writeFileSync(engine.managedLoginCertPath(), oldPem, 'utf8')
+
+  process.env.FAKE_LOGIN_CORRUPT_CERT = '1'
+  const s = await engine.startCloudflareLogin({ autoOpenBrowser: false })
+  const done = await waitForJob(engine, s.jobId)
+  assert.ok(done.error && done.error.includes('证书'), `corrupt file should fail cert validation: ${done.error}`)
+  assert.equal(fs.readFileSync(engine.managedLoginCertPath(), 'utf8'), oldPem, 'prior working ARGO TOKEN cert restored even over invalid new file')
+  assert.equal(fs.readFileSync(ws.userRealCert, 'utf8'), 'USER_PRE_EXISTING_CERTIFICATE_SENTINEL_NEVER_TOUCH')
+})
+
+test('validateCertPemContent accepts ARGO TUNNEL TOKEN and X509 PEM and rejects garbage', async () => {
+  const { validateCertPemContent } = await import('../src/core/autodetect.js')
+  const argo = '-----BEGIN ARGO TUNNEL TOKEN-----\n' + Buffer.from('{"zoneID":"z1","apiToken":"t1secret1234567890abcdef"}').toString('base64') + '\n-----END ARGO TUNNEL TOKEN-----\n'
+  assert.equal(validateCertPemContent(argo).ok, true)
+  assert.equal(validateCertPemContent(argo).format, 'argo-tunnel-token')
+  const x509 = '-----BEGIN CERTIFICATE-----\n' + 'A'.repeat(200) + '\n-----END CERTIFICATE-----'
+  assert.equal(validateCertPemContent(x509).ok, true)
+  assert.equal(validateCertPemContent('short').ok, false)
+  assert.equal(validateCertPemContent('<html>not found</html>'.repeat(20)).ok, false)
 })
 
 test('failing web login preserves previously working managed cert and cleans up child', async t => {

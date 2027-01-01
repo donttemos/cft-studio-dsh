@@ -37,6 +37,7 @@ import {
   inspectOriginCert,
   parseLocalCredentialText,
   readLocalCredentialSafe,
+  validateCertPemContent,
   resolveCloudflaredDir,
   scanLocalCloudflared,
 } from './autodetect.js'
@@ -559,7 +560,11 @@ export class TunnelEngine {
     const timeoutMs = Math.min(Math.max(Number(params.timeoutMs) || 300_000, 30_000), 900_000)
     const restorePrevCert = () => {
       try {
-        if (fs.existsSync(prevCert) && !fs.existsSync(targetCert)) fs.renameSync(prevCert, targetCert)
+        // On ANY failed/cancelled login, restore last-known-good cert over any partial/bad output.
+        if (fs.existsSync(prevCert)) {
+          try { fs.rmSync(targetCert, { force: true }) } catch {}
+          fs.renameSync(prevCert, targetCert)
+        }
       } catch {}
     }
 
@@ -657,10 +662,11 @@ export class TunnelEngine {
           if (!fs.existsSync(certPath) && fs.existsSync(targetCert)) certPath = targetCert
           if (code === 0 && fs.existsSync(certPath)) {
             try {
-              // Validate PEM certificate block presence without logging private key content.
+              // Validate real Cloudflare login cert format (ARGO TUNNEL TOKEN PEM or X.509 PEM) without logging body/keys.
               const text = fs.readFileSync(certPath, 'utf8')
-              if (!text.includes('-----BEGIN CERTIFICATE-----') || text.length < 200) {
-                throw new Error('下载的文件不是有效的 X509 证书')
+              const certCheck = validateCertPemContent(text)
+              if (!certCheck.ok) {
+                throw new Error(`下载的证书格式校验未通过（${certCheck.reason || '格式不匹配'}）`)
               }
               if (certPath !== targetCert) fs.copyFileSync(certPath, targetCert)
               await secureFilePermissions(targetCert)
@@ -669,6 +675,7 @@ export class TunnelEngine {
               resolve({
                 certPath: targetCert,
                 loginUrl: jobRef.loginUrl || '',
+                certFormat: certCheck.format,
                 message: '已通过网页登录 Cloudflare 并签发本地证书（cert.pem，已保存在本软件隔离目录）。现在可直接用本地证书一键建隧道并配 DNS，无需 API Token！',
               })
               return

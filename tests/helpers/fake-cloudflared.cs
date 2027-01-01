@@ -52,8 +52,19 @@ public class FakeCloudflared {
                 }
                 string dir = Path.GetDirectoryName(targetCert);
                 if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-                string body = "MIIB5zCCAY+gAwIBAgIUX7sK5P3N6rZ8mX1vL4qT9wY2pR0wDQYJKoZIhvcNAQELBQAwEjEQMA4GA1UEAwwHdGVzdC1jYTAeFw0yNjAxMDEwMDAwMDBaFw0zNjAxMDEwMDAwMDBaMBIxEDAOBgNVBAMMB3Rlc3QtY2EwgZ8wDQYJKoZIhvcNAQEBBQADgY0AMIGJAoGBAM0K3v8R9xQ2wL5nV7bC3mN6pQ9rT2uY5iO8sD1fG4hJ7kL0zX6cB3nM9vQ2wE5rT8yU1iO4pA7sD0fG3jK6lM9zB2xC5vN8qR1tY4uI7oP0aS3dF6gH9jK2lZ5xC8vB1nM4qW7eR0tY3uI6p9wQ2zX5cB8nM1vA4sD7gJ0lP3==";
-                string pem = "-----BEGIN CERTIFICATE-----\n" + body + "\n-----END CERTIFICATE-----\n-----BEGIN PRIVATE KEY-----\nZmFrZS1wcml2YXRlLWtleS1kbw5vdC1sZWFrLWl0LWludGVzdHM=\n-----END PRIVATE KEY-----\n";
+                // Real Cloudflare `cloudflared tunnel login` writes an ARGO TUNNEL TOKEN PEM block (not X.509!).
+                if (Environment.GetEnvironmentVariable("FAKE_LOGIN_CORRUPT_CERT") == "1") {
+                    File.WriteAllText(targetCert, "<html>502 Bad Gateway</html>", Encoding.UTF8);
+                    Console.WriteLine("Wrote corrupted response");
+                    return 0;
+                }
+                string payloadJson = "{\"zoneID\":\"fake-zone-id-0123456789abcdef\",\"apiToken\":\"fake-api-token-value-1234567890abcdef\",\"keyID\":\"key-id-0123456789abcdef\",\"secret\":\"secret-0123456789abcdef0123456789abcdef\"}";
+                string b64Full = Convert.ToBase64String(Encoding.UTF8.GetBytes(payloadJson));
+                var sb = new StringBuilder();
+                for (int off = 0; off < b64Full.Length; off += 64) {
+                    sb.Append(b64Full.Substring(off, Math.Min(64, b64Full.Length - off))).Append('\n');
+                }
+                string pem = "-----BEGIN ARGO TUNNEL TOKEN-----\n" + sb.ToString() + "-----END ARGO TUNNEL TOKEN-----\n";
                 File.WriteAllText(targetCert, pem, new UTF8Encoding(false));
                 Console.WriteLine("Successfully downloaded certificate to " + targetCert);
                 return 0;

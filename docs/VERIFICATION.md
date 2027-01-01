@@ -4,7 +4,7 @@
 
 ## 最终结论
 
-- 单元 + 集成 + 评审回归测试（含本地凭证、MCP stdio、网页登录与 GitHub 更新专项）：**89 / 89 全部通过（exit code 0，约 34 秒干净退出）**。
+- 单元 + 集成 + 评审回归测试（含本地凭证、MCP stdio、网页登录与 GitHub 更新专项）：**91 / 91 全部通过（exit code 0）**。
 - 真实无头 Edge 浏览器 + DSH Host/Client 全链路验证：**独立软件 16 项 + 插件 Host/Client 21 项全部通过，0 未捕获 JS 异常**（`UI_BROWSER_VERIFICATION=PASS`）。
 - 独立托盘宿主 EXE 真实端到端测试：**16 / 16 断言通过（`TRAY_VERIFICATION=PASS`）**。
 - 真实 Cloudflare 命名隧道 + 域名映射公网 E2E：**PASS**（公网 HTTPS 成功返回本地源站内容）。

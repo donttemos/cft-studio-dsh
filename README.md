@@ -5,7 +5,7 @@
 > 以 **Cloudflare Tunnel** 为通道，把**公网域名**灵活映射到**指定本地端口（或局域网设备端口）**的内网穿透管理工具。
 > 同一套核心引擎，两种交付形态：**DSH 插件（npm 包名 `cft-studio-dsh`）** 与 **Windows 独立软件（托盘常驻 + 浏览器管理台 + CLI，内置 Node 运行时免配置）**。
 >
-> 当前版本：**v1.1.0**（完整更新历史见 [CHANGELOG.md](./CHANGELOG.md)）
+> 当前版本：**v1.1.1**（完整更新历史见 [CHANGELOG.md](./CHANGELOG.md)）
 
 [![npm version](https://img.shields.io/npm/v/cft-studio-dsh?label=npm%3A%20cft-studio-dsh)](https://www.npmjs.com/package/cft-studio-dsh)
 [![GitHub release](https://img.shields.io/github/v/release/donttemos/cft-studio-dsh)](https://github.com/donttemos/cft-studio-dsh/releases)
@@ -38,7 +38,7 @@
 | 形态 | 适合场景 | 运行方式与入口 | 获取方式 |
 | --- | --- | --- | --- |
 | **DSH 插件**（npm：`cft-studio-dsh`） | 日常使用 DSH，希望直接在 DSH 内管理穿透、让 Agent 用工具查询/增删映射 | 左侧导航「**CF 穿透**」图标（一级完整面板）、**设置 → CF Tunnel Studio（端口穿透）**、插件详情页管理区块、`/cf-tunnel-studio` 聊天命令、Agent 工具 `cf_tunnel_studio` | npm 包名 **`cft-studio-dsh`**（`packages/dsh-plugin/` 即对应源码目录） |
-| **独立软件**（Windows 便携版） | 不开 DSH 也想穿透、想让穿透随 Windows 登录常驻后台、需要纯命令行批量操作 | 解压 ZIP → 双击 `CfTunnelStudio.exe` → 右下角托盘图标 →「打开管理控制台」（浏览器打开 `127.0.0.1` 随机回环端口）或运行 `cf-tunnel.cmd` | [GitHub Releases 下载](https://github.com/donttemos/cft-studio-dsh/releases/latest)（`cf-tunnel-studio-standalone-v1.1.0-win-x64.zip`，内置 `node.exe`） |
+| **独立软件**（Windows 便携版） | 不开 DSH 也想穿透、想让穿透随 Windows 登录常驻后台、需要纯命令行批量操作 | 解压 ZIP → 双击 `CfTunnelStudio.exe` → 右下角托盘图标 →「打开管理控制台」（浏览器打开 `127.0.0.1` 随机回环端口）或运行 `cf-tunnel.cmd` | [GitHub Releases 下载](https://github.com/donttemos/cft-studio-dsh/releases/latest)（`cf-tunnel-studio-standalone-v1.1.1-win-x64.zip`，内置 `node.exe`） |
 
 **两种形态共享同一套核心与数据：**
 - 默认共用数据目录 `~/.cf-tunnel-studio`（Windows 即 `%USERPROFILE%\.cf-tunnel-studio`）。在 DSH 插件里配的域名映射，打开独立软件就能看到并继续操作，反之亦然。
@@ -85,7 +85,7 @@ pnpm add cft-studio-dsh
 
 **方式 2：从 GitHub Release 或本地源码安装**
 
-- 下载 Release 中的 `cft-studio-dsh-1.1.0.tgz`（或本仓库打包生成的同名 `.tgz`），通过插件管理器安装；
+- 下载 Release 中的 `cft-studio-dsh-1.1.1.tgz`（或本仓库打包生成的同名 `.tgz`），通过插件管理器安装；
 - 或在「插件 → 添加插件 → 本地目录」选择 `packages/dsh-plugin` 目录。
 
 **首次配置**
@@ -112,7 +112,7 @@ Agent 工具名为 `cf_tunnel_studio`，支持查询状态、增删/启停映射
 
 ### B. Windows 独立软件
 
-1. 从 [GitHub Releases](https://github.com/donttemos/cft-studio-dsh/releases/latest) 下载 `cf-tunnel-studio-standalone-v1.1.0-win-x64.zip`，解压到普通目录（例如 `D:\Tools\cf-tunnel-studio`，避免 `C:\Program Files` 写权限限制）。
+1. 从 [GitHub Releases](https://github.com/donttemos/cft-studio-dsh/releases/latest) 下载 `cf-tunnel-studio-standalone-v1.1.1-win-x64.zip`，解压到普通目录（例如 `D:\Tools\cf-tunnel-studio`，避免 `C:\Program Files` 写权限限制）。
 2. 双击 `CfTunnelStudio.exe`（或 `启动CF-Tunnel-Studio.cmd`），右下角出现蓝色云朵托盘图标。
 3. 双击托盘图标或右键「打开管理控制台」即可在浏览器打开管理台（自动附带会话密钥；若手动访问，密钥位于 `%USERPROFILE%\.cf-tunnel-studio\runtime.json` 的 `key` 字段）。
 4. 托盘菜单支持：启动/停止全部隧道、开关开机自动启动、「退出（隧道保持后台运行）」、「退出并停止全部隧道」。
@@ -242,7 +242,7 @@ cf-tunnel agent-info --json
   cf-tunnel update-download --json
 
   # 下载指定 Release 中的资产（先用 update-check 查看文件名）
-  cf-tunnel update-download --asset cft-studio-dsh-1.1.0.tgz --json
+  cf-tunnel update-download --asset cft-studio-dsh-1.1.1.tgz --json
   ```
   MCP 工具提供 **`check_update`** 和 **`download_update`**（同步等待下载与校验完成并返回本地路径），DSH 的 `cf_tunnel_studio` 工具同样新增了这两个动作。所有下载操作都不会自动执行更新文件。
 
@@ -286,7 +286,7 @@ cf-tunnel agent-info --json
 环境要求：Node.js ≥ 20.11（推荐 22），Windows 下编译托盘 EXE 使用系统自带 `.NET Framework` 的 `csc.exe`（无需 Visual Studio）。核心运行时**零第三方 npm 依赖**。
 
 ```bash
-npm test                      # 89 项单元/集成/回归测试（假 cloudflared + 本地模拟 CF API，绝不触碰真实进程）
+npm test                      # 91 项单元/集成/回归测试（假 cloudflared + 本地模拟 CF API，绝不触碰真实进程）
 npm run build                 # 同步核心、生成 client.js（原子写入）、编译托盘 EXE、组装独立目录
 npm run verify:ui             # 无头 Edge 真实浏览器 + DSH Host/Client 全链路验证
 npm run verify:tray           # 独立托盘 EXE 端到端验证（单实例、看门狗自愈等）
@@ -312,7 +312,13 @@ cft-studio-dsh/
 
 完整版本历史见 [CHANGELOG.md](./CHANGELOG.md)。
 
-### v1.1.0（当前版本）
+### v1.1.1（当前版本 · 热修复）
+
+- **修复「证书校验失败：下载的文件不是有效的 X509 证书」**：Cloudflare 官方 `cloudflared login` 实际签发的 `cert.pem` 是 `-----BEGIN ARGO TUNNEL TOKEN-----` 令牌型 PEM 封装（而非 X.509 `BEGIN CERTIFICATE` 头），原严格 X.509 头校验误拒了真实证书。现统一兼容 ARGO TUNNEL TOKEN、X.509 PEM 及令牌包格式（同时仍会拦截 HTML 错误页等损坏文件）。
+- **登录失败强制回滚旧证书**：任何原因导致的登录失败或取消，只要此前已有有效证书，都会强制覆盖还原旧证书，不留半成品文件。
+- 如果你在 `v1.1.0` 上遇到过该报错，证书文件很可能已经完整下载在 `<数据目录>/cloudflare-login/cert.pem` 中：升级到 `v1.1.1` 后打开「本地自动检测」即可直接被识别为可用证书，无需重新登录（本地检测不做错误的 X.509 头判断）。
+
+### v1.1.0
 
 相较 `v1.0.0` 的主要新增与修复：
 

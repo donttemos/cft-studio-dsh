@@ -8,6 +8,66 @@ import { readJsonFileSync } from './utils.js'
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const CRED_FILE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json$/i
 
+/**
+ * Validate a Cloudflare cert.pem written by `cloudflared tunnel login`.
+ *
+ * Real Cloudflare cert.pem files are PEM-wrapped base64 ARGO TUNNEL TOKEN blocks:
+ *   -----BEGIN ARGO TUNNEL TOKEN-----
+ *   <base64 lines ...>
+ *   -----END ARGO TUNNEL TOKEN-----
+ * (NOT X.509 `BEGIN CERTIFICATE` PEM!). We also accept X.509 PEM certificates for compatibility.
+ * Never returns or logs decoded secret content.
+ */
+export function validateCertPemContent(text) {
+  const raw = String(text || '').replace(/^\uFEFF/, '').trim()
+  if (!raw || raw.length < 100) return { ok: false, format: 'unknown', reason: '文件为空或体积过小，不是完整的证书内容' }
+
+  const checkPemBlock = (beginMarker, endMarker) => {
+    const b = raw.indexOf(beginMarker)
+    const e = raw.indexOf(endMarker)
+    if (b < 0 || e < 0 || e <= b) return false
+    const body = raw.slice(b + beginMarker.length, e).replace(/\s+/g, '')
+    if (body.length < 64 || !/^[A-Za-z0-9+/=_-]+$/.test(body)) return false
+    try { return Buffer.from(body, 'base64').length >= 32 } catch { return false }
+  }
+
+  if (raw.includes('-----BEGIN ARGO TUNNEL TOKEN-----') || raw.includes('-----BEGIN CLOUDFLARE')) {
+    const m = /^-----BEGIN ([A-Z0-9 ]+)-----\s*([\s\S]+?)\s*-----END \1-----/.exec(raw)
+    if (m) {
+      const body = m[2].replace(/\s+/g, '')
+      if (body.length >= 64 && /^[A-Za-z0-9+/=_-]+$/.test(body)) {
+        try {
+          if (Buffer.from(body, 'base64').length >= 32) {
+            return { ok: true, format: m[1].includes('ARGO') ? 'argo-tunnel-token' : 'cloudflare-pem', sizeBytes: Buffer.byteLength(raw) }
+          }
+        } catch {}
+      }
+    }
+    return { ok: false, format: 'unknown', reason: 'Cloudflare 证书封装存在但 base64 正文不完整' }
+  }
+
+  if (checkPemBlock('-----BEGIN CERTIFICATE-----', '-----END CERTIFICATE-----')) {
+    return { ok: true, format: 'x509-pem', sizeBytes: Buffer.byteLength(raw) }
+  }
+
+  // Fallback: raw base64 or JSON token bundle without PEM armor.
+  if (raw.startsWith('{')) {
+    try {
+      const obj = JSON.parse(raw)
+      const keys = Object.keys(obj || {})
+      if (keys.some(k => /zoneID|apiToken|TunnelSecret|secret|keyID/i.test(k))) {
+        return { ok: true, format: 'json-token-bundle', sizeBytes: Buffer.byteLength(raw) }
+      }
+    } catch {}
+  }
+  if (raw.length >= 120 && /^[A-Za-z0-9+/=\s_-]+$/.test(raw)) {
+    try {
+      if (Buffer.from(raw.replace(/\s+/g, ''), 'base64').length >= 32) return { ok: true, format: 'base64', sizeBytes: Buffer.byteLength(raw) }
+    } catch {}
+  }
+  return { ok: false, format: 'unknown', reason: '未找到 Cloudflare 登录证书（ARGO TUNNEL TOKEN）或 X.509 证书封装块' }
+}
+
 export function resolveCloudflaredDir(override = '') {
   const candidate = String(override || process.env.CFT_CLOUDFLARED_DIR || '').trim()
   if (candidate) return resolve(candidate)
@@ -54,7 +114,8 @@ function inspectCertPem(filePath) {
     } catch {
       // Non-X509 file or unparsable metadata: keep path & size only.
     }
-    return { found: true, path: filePath, size: st.size, modifiedAt: st.mtime.toISOString(), validTo, expired }
+    const fmt = !validTo && fs.existsSync(filePath) ? (() => { try { return validateCertPemContent(fs.readFileSync(filePath, 'utf8')).format } catch { return 'unknown' } })() : (validTo ? 'x509-pem' : 'unknown')
+    return { found: true, path: filePath, size: st.size, modifiedAt: st.mtime.toISOString(), validTo, expired, format: fmt }
   } catch {
     return { found: false, path: filePath || '', size: 0 }
   }

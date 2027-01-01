@@ -6,6 +6,14 @@
 
 ## 中文更新日志
 
+### v1.1.1（2027-01-01，热修复）
+
+- **修复网页一键登录报「证书校验失败：下载的文件不是有效的 X509 证书」**：Cloudflare 官方 `cloudflared tunnel login` 签发的 `cert.pem` 真实格式为 `-----BEGIN ARGO TUNNEL TOKEN-----` 封装的 base64 令牌（非 X.509 `BEGIN CERTIFICATE`）。原代码硬编码检查 X.509 头与 `length < 200` 误判了真实证书。现统一由 `validateCertPemContent` 校验：支持 `ARGO TUNNEL TOKEN` / Cloudflare PEM 块、X.509 `BEGIN CERTIFICATE` PEM 块、JSON/base64 令牌包（检查 base64 解码长度≥32 字节），同时仍能拦截 HTML 错误页等损坏响应。
+- **旧证书还原加固**：`restorePrevCert` 改为在任意失败/取消/校验异常时强制还原 `cert.pem.prev` 覆盖目标文件，避免坏文件残留覆盖好证书。
+- 测试假 `cloudflared` 的 `login` 模拟改为输出真实 `ARGO TUNNEL TOKEN` PEM 格式，新增「HTML 损坏内容被拒绝且还原旧证书」与「格式校验器单测」2 组测试（全量 **91 / 91 通过**）。
+
+---
+
 ### v1.1.0（2027-01-01）
 
 `v1.1.0` 是一次重要功能扩展，新增本地凭证自动检测与复用、网页一键登录 CF、内置标准 MCP Server、GitHub 检测更新与下载校验，并修复了插件设置页被槽位系统淘汰隐藏的关键问题。
@@ -60,6 +68,14 @@
 ---
 
 ## English Changelog
+
+### v1.1.1 (2027-01-01, hotfix)
+
+- **Fixed “not a valid X509 certificate” false rejection on one-click web login**: Cloudflare's real `cloudflared tunnel login` writes `cert.pem` as a `-----BEGIN ARGO TUNNEL TOKEN-----` base64-wrapped token block, not X.509 PEM. Validation now accepts ARGO TUNNEL TOKEN / Cloudflare PEM, X.509 PEM and JSON/base64 token bundles, while still rejecting corrupt HTML responses.
+- **Safer rollback**: any failed or cancelled login forcibly restores a previous valid certificate if one existed.
+- Tests updated to use the real `ARGO TUNNEL TOKEN` PEM fixture with new corrupt-payload and rollback coverage; 91/91 tests pass.
+
+---
 
 ### v1.1.0 (2027-01-01)
 
