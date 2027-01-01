@@ -263,7 +263,7 @@ export async function apply(ctx, config = {}) {
       'status', 'list_mappings', 'upsert_mapping', 'delete_mapping', 'apply',
       'start', 'stop', 'restart', 'create_tunnel', 'quick_tunnel', 'stop_quick_tunnel',
       'check_target', 'test_public_url', 'get_logs', 'export_diagnostics',
-      'detect_local', 'import_local', 'cf_web_login',
+      'detect_local', 'import_local', 'cf_web_login', 'check_update', 'download_update',
     ]
 
     const compactForModel = (action, res) => {
@@ -319,6 +319,15 @@ export async function apply(ctx, config = {}) {
           hint: j.done && !j.error ? '网页登录已完成，可使用 create_tunnel(source=cert) 或 upsert_mapping 继续操作' : (j.loginUrl ? '请将 loginUrl 发给用户在浏览器中完成 Cloudflare 授权，然后用 loginStep=status（profileId 传 jobId）轮询' : '正在生成登录链接，请用 loginStep=status 稍后查询'),
         }
       }
+      if (action === 'check_update' && clean) {
+        return {
+          currentVersion: clean.currentVersion, latestVersion: clean.latestVersion, updateAvailable: clean.updateAvailable,
+          releaseName: clean.releaseName, releaseUrl: clean.releaseUrl, message: clean.message,
+          assets: (clean.assets || []).map(a => ({ name: a.name, size: a.size, kind: a.kind })),
+          recommendedAssetName: clean.recommendedAssetName,
+          hint: '若需下载更新包，请用 download_update 传入 assets 里的 name（支持自动 SHA-256 校验，不会自动执行安装）；插件也可在 DSH 插件管理器中输入包名更新。',
+        }
+      }
       if (action === 'import_local' && clean) {
         return {
           alreadyImported: Boolean(clean.alreadyImported),
@@ -338,6 +347,7 @@ export async function apply(ctx, config = {}) {
         '读操作：status / list_mappings / check_target / test_public_url / get_logs。',
         '本地凭证：detect_local（检测 cloudflared、本地 cert.pem、~/.cloudflared 下已有隧道凭据，绝不返回密钥明文）、import_local（导入本地凭据 JSON 到隔离目录，可选导入本机 config.yml 规则）、create_tunnel（source=auto 自动用已存 API Token 或本地 cert.pem 建隧道）。',
         '写操作：upsert_mapping（保存映射并自动同步 CF ingress 与 DNS CNAME）、apply、start/stop/restart、quick_tunnel（免账号临时隧道）/stop_quick_tunnel。',
+        '更新与登录：check_update（GitHub 检测新版本）、download_update（按 Release 资产名下载更新包并校验 SHA-256，不自动执行）、cf_web_login（网页一键登录）。',
         '边界：本工具绝不接收或读取 API Token / Tunnel Token 明文（密钥只能由用户在界面输入）；不能覆盖冲突的既有 DNS 记录（遇到 DNS conflict 时请引导用户在管理面板确认覆盖）；不能删除 Cloudflare 远端隧道、安装二进制或修改系统自启。',
         '提示：HTTP/HTTPS 映射浏览器直接通过 https://域名 访问；TCP/SSH/RDP/SMB 映射需客户端配合 cloudflared access 或 WARP。',
       ].join(''),
@@ -361,6 +371,10 @@ export async function apply(ctx, config = {}) {
           source: { type: 'string', enum: ['auto', 'api', 'cert'], description: 'create_tunnel 隧道创建来源：auto=优先已存 API Token、其次本地 cert.pem；cert=仅用本地 cert.pem' },
           credentialFile: { type: 'string', description: 'import_local 时的本地凭据文件名（~/.cloudflared 下的 <TunnelID>.json，先通过 detect_local 获取）' },
           loginStep: { type: 'string', enum: ['start', 'status', 'cancel'], description: 'cf_web_login 子操作：start 启动网页登录并返回 loginUrl，status 用 profileId 传 jobId 查进度，cancel 取消' },
+          assetName: { type: 'string', description: 'download_update 时要下载的 Release 资产文件名（先调用 check_update 获取）' },
+          repo: { type: 'string', description: 'GitHub 仓库 owner/repo（默认 donttemos/cft-studio-dsh）' },
+          force: { type: 'boolean', description: 'check_update 是否绕过缓存强制查询' },
+          extract: { type: 'boolean', description: 'download_update 对 ZIP 是否自动解压' },
           withConfig: { type: 'boolean', description: 'import_local 是否同时导入本机 config.yml 对应规则（默认 true）' },
           protocol: { type: 'string', enum: ['http2', 'quic', 'auto'], description: '隧道传输协议，默认 http2' },
           host: { type: 'string', description: 'check_target 的目标 IP（配合 targetPort）' },
@@ -377,7 +391,7 @@ export async function apply(ctx, config = {}) {
         },
       },
       timeoutMs: 120000,
-      isConcurrencySafe: args => ['status', 'list_mappings', 'detect_local', 'check_target', 'test_public_url', 'get_logs'].includes(args?.action) || (args?.action === 'cf_web_login' && args?.loginStep === 'status'),
+      isConcurrencySafe: args => ['status', 'list_mappings', 'detect_local', 'check_target', 'test_public_url', 'get_logs', 'check_update'].includes(args?.action) || (args?.action === 'cf_web_login' && args?.loginStep === 'status'),
       async execute(args, exec) {
         void exec
         const a = String(args?.action || '').trim()
@@ -433,6 +447,26 @@ export async function apply(ctx, config = {}) {
             else if (step === 'cancel') { action = 'cancelCloudflareLogin'; params = { jobId: args.profileId || args.name || '' } }
             else { action = 'startCloudflareLogin'; params = { autoOpenBrowser: false } }
             break
+          }
+          case 'check_update':
+            action = 'checkUpdate'
+            params = { repo: args.repo || undefined, force: Boolean(args.force) }
+            break
+          case 'download_update': {
+            const s = await dispatch('downloadUpdate', { repo: args.repo || undefined, assetName: args.assetName || '', extract: args.extract }, ctxTool)
+            if (!s.ok) throw new Error(s.error || '启动下载失败')
+            const jobId = s.result.jobId
+            const deadline = Date.now() + 330_000
+            let lastJob = null
+            while (Date.now() < deadline) {
+              await new Promise(r => setTimeout(r, 1000))
+              lastJob = engine.getJob({ jobId }).job
+              if (lastJob && lastJob.done) {
+                if (lastJob.error) throw new Error(lastJob.error)
+                return lastJob.result
+              }
+            }
+            throw new Error(`下载更新包超时：${lastJob?.message || ''}`)
           }
           case 'quick_tunnel':
             action = 'startQuickTunnel'; params = { targetPort: args.targetPort, targetHost: args.targetHost || '127.0.0.1', scheme: args.scheme === 'https' ? 'https' : 'http' }; break

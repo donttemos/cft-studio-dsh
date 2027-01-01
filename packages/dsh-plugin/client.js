@@ -1212,6 +1212,86 @@ var StudioSharedView = (function () {
   }
 
   // ---------------- Settings tab ----------------
+  function renderUpdateCard(h, vm) {
+    const { L, s, u, data } = vm
+    const st = s.updateState
+    const info = st.info
+    const downloading = Boolean(st.jobId && st.progress && !st.progress.done) || Boolean(st.jobId && !st.progress)
+    const dlAssets = (info?.assets || []).filter(a => a.kind !== 'checksums' && a.kind !== 'other')
+    const curVer = info?.currentVersion || data.version || ''
+    return h('div', { className: 'cfts-card', 'data-github-update': '1' },
+      h('div', { className: 'cfts-between' },
+        h('div', { className: 'cfts-card-title', style: { margin: 0 } }, L('GitHub 版本更新检测与下载', 'GitHub Update Check & Download')),
+        h('div', { className: 'cfts-row' },
+          K.btn(h, { size: 'sm', kind: 'outline', disabled: Boolean(vm.busy), onClick: () => vm.actions.runUpdateCheck(true) }, L('检测更新', 'Check updates')),
+          K.btn(h, {
+            size: 'sm', kind: 'outline',
+            onClick: () => vm.props.openExternal(info?.releaseUrl || `https://github.com/${(info && info.repo) || 'donttemos/cft-studio-dsh'}/releases`),
+          }, L('GitHub Release 页', 'Open Releases')),
+        ),
+      ),
+      h('div', { className: 'cfts-row cfts-mt8' },
+        h('span', { className: 'cfts-small' }, `${L('当前版本', 'Current')}: v${curVer}`),
+        info ? K.dotBadge(h, info.updateAvailable ? 'warn' : 'ok', info.updateAvailable ? L(`发现新版本 v${info.latestVersion}`, `New version v${info.latestVersion}`) : L(`已是最新（最新 v${info.latestVersion}）`, 'Up to date')) : null,
+      ),
+      st.checkError ? h('div', { className: 'cfts-alert cfts-alert-warn cfts-mt8' },
+        h('div', null, st.checkError),
+        h('div', { className: 'cfts-hint cfts-mt8' }, L('GitHub 匿名 API 偶发限流不影响手动下载，可点右上角「GitHub Release 页」在浏览器中直接下载最新包。', 'If GitHub rate-limits the API, use the Release page button to download manually.')),
+      ) : null,
+      info ? h('div', { className: 'cfts-mt12' },
+        h('div', { className: 'cfts-small' }, `${info.releaseName || info.tagName} · ${String(info.publishedAt || '').slice(0, 10)}${info.isPrerelease ? ' · Pre-release' : ''}`),
+        info.notes ? h('pre', { className: 'cfts-code cfts-mt8', style: { maxHeight: '140px', overflow: 'auto', whiteSpace: 'pre-wrap' } }, info.notes.slice(0, 900)) : null,
+        dlAssets.length ? h('div', { className: 'cfts-grid-2 cfts-mt12', style: { alignItems: 'end' } },
+          K.field(h, L('选择要下载的更新包', 'Update package to download'), K.selectInput(h, {
+            value: st.assetName || info.recommendedAssetName || (dlAssets[0] && dlAssets[0].name) || '',
+            options: dlAssets.map(a => ({ value: a.name, label: `${a.name}（${(a.size / 1024 / 1024).toFixed(2)} MB）` })),
+            onChange: v => u.updateState(prev => ({ ...prev, assetName: v })),
+          })),
+          h('div', { className: 'cfts-row', style: { paddingBottom: '2px' } },
+            K.btn(h, {
+              kind: 'primary', disabled: Boolean(vm.busy) || downloading || !dlAssets.length,
+              onClick: () => vm.actions.runDownloadUpdate(),
+            }, downloading ? L('正在下载更新包…', 'Downloading…') : L('下载更新包并校验 SHA-256', 'Download & verify SHA-256')),
+          ),
+        ) : h('div', { className: 'cfts-hint cfts-mt8' }, L('该 Release 暂无可自动下载的 ZIP / TGZ 更新包，请到 GitHub Release 页面查看。', 'No downloadable packages found on this release.')),
+      ) : (!st.checkError ? h('div', { className: 'cfts-hint cfts-mt8' }, L('正在检测 GitHub 更新…（也可点击「检测更新」按钮）', 'Checking GitHub updates…')) : null),
+
+      st.progress ? h('div', { className: 'cfts-mt12' },
+        h('div', { className: `cfts-alert ${st.progress.error ? 'cfts-alert-warn' : st.progress.done ? 'cfts-alert-ok' : 'cfts-alert-info'}` },
+          `${st.progress.percent || 0}% · ${st.progress.error || st.progress.message || ''}`),
+      ) : null,
+
+      st.result ? h('div', { className: 'cfts-mt12', style: { padding: '10px 12px', border: '1px solid var(--dsw-alias-border-l1, #e5e7eb)', borderRadius: '8px' } },
+        h('div', { className: 'cfts-row' },
+          st.result.sha256Verified ? K.dotBadge(h, 'ok', L('SHA-256 校验通过', 'SHA-256 verified')) : K.dotBadge(h, 'warn', L('未匹配 SHA256 清单项', 'SHA256 not listed')),
+          h('span', { className: 'cfts-small' }, st.result.assetName),
+        ),
+        h('div', { className: 'cfts-small cfts-mono cfts-mt8', style: { wordBreak: 'break-all' } }, st.result.filePath),
+        st.result.extractedDir ? h('div', { className: 'cfts-small cfts-mono cfts-mt8', style: { wordBreak: 'break-all' } }, `${L('已解压目录', 'Extracted')}: ${st.result.extractedDir}`) : null,
+        h('div', { className: 'cfts-row cfts-mt8' },
+          copyButton(vm, st.result.filePath, L('复制文件路径', 'Copy path')),
+          K.btn(h, { size: 'sm', onClick: () => vm.actions.openUpdateDir(st.result.filePath) }, L('打开所在目录', 'Open folder')),
+          st.result.extractedDir ? K.btn(h, { size: 'sm', onClick: () => vm.actions.openUpdateDir(st.result.extractedDir) }, L('打开解压目录', 'Open extracted dir')) : null,
+        ),
+        h('div', { className: 'cfts-hint cfts-mt8' },
+          st.result.extractedDir
+            ? L('为避免损坏正在运行的程序，下载包不会自动覆盖当前安装文件。你可直接在「解压目录」中运行新版 CfTunnelStudio.exe（配置自动共享 ~/.cf-tunnel-studio），或确认后手动复制覆盖到安装目录。', 'To avoid corrupting a running app, packages are never auto-installed. Run the new CfTunnelStudio.exe from the extracted folder or copy files over manually.')
+            : L('插件 .tgz 包不会自动安装或执行：可在 DSH 插件管理器中选择本地安装该 .tgz，或复制路径自行发布/安装。', 'Plugin .tgz is never auto-installed: pick it in DSH Plugin Manager local install, or install manually.')),
+      ) : null,
+
+      st.history && st.history.length ? h('div', { className: 'cfts-mt12' },
+        h('div', { className: 'cfts-hint', style: { fontWeight: 600 } }, L('最近已下载的更新包（保存在本软件数据目录 updates 下）', 'Recently downloaded packages')),
+        ...st.history.slice(0, 4).map((hItem, idx) => h('div', { className: 'cfts-between cfts-small cfts-mt8', key: `${hItem.filePath}-${idx}` },
+          h('span', { className: 'cfts-mono', style: { wordBreak: 'break-all' } }, `${hItem.version} · ${hItem.assetName}${hItem.sha256Verified ? ' ✓' : ''}`),
+          h('div', { className: 'cfts-row' },
+            copyButton(vm, hItem.filePath, L('复制路径', 'Copy')),
+            K.btn(h, { size: 'sm', kind: 'outline', onClick: () => vm.actions.openUpdateDir(hItem.filePath) }, L('打开', 'Open')),
+          ),
+        )),
+      ) : null,
+    )
+  }
+
   function renderCloudflareLoginCard(h, vm) {
     const { L, s, u } = vm
     const st = s.cfLogin
@@ -1350,6 +1430,7 @@ var StudioSharedView = (function () {
     return h('div', null,
       renderLocalDetectCard(h, vm),
       renderAgentIntegrationCard(h, vm),
+      renderUpdateCard(h, vm),
 
       h('div', { className: 'cfts-card' },
         h('div', { className: 'cfts-card-title' }, L('运行与传输设置', 'Runtime & transport settings')),
@@ -1495,6 +1576,7 @@ var StudioSharedView = (function () {
     const [agentInfo, setAgentInfo] = R.useState(null)
     const [certDraft, setCertDraft] = R.useState({ name: '', domain: '', port: '' })
     const [cfLogin, setCfLogin] = R.useState(null)
+    const [updateState, setUpdateState] = R.useState({ info: null, assetName: '', jobId: '', progress: null, result: null, history: [], checkError: '' })
     const refreshLock = R.useRef(false)
     const busyRef = R.useRef(false)
 
@@ -1606,6 +1688,51 @@ var StudioSharedView = (function () {
       void api('getAgentIntegration', {}).then(setAgentInfo).catch(() => {})
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [tab])
+
+    R.useEffect(() => {
+      if (tab !== 'settings') return
+      void api('listUpdateDownloads', {}).then(list => u.updateState(prev => ({ ...prev, history: Array.isArray(list) ? list : [] }))).catch(() => {})
+      if (updateState.info || updateState.checkError) return
+      void api('checkUpdate', { force: false }).then(r => {
+        setUpdateState(prev => ({ ...prev, info: r, assetName: prev.assetName || r.recommendedAssetName || '', checkError: '' }))
+      }).catch(e => {
+        setUpdateState(prev => ({ ...prev, checkError: K.errText(e) }))
+      })
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [tab])
+
+    R.useEffect(() => {
+      const jobId = updateState && updateState.jobId
+      if (!jobId) return undefined
+      let stopped = false
+      const tick = async () => {
+        try {
+          const res = await api('getJob', { jobId })
+          if (stopped || !res || !res.job) return
+          const j = res.job
+          setUpdateState(prev => prev.jobId !== jobId ? prev : {
+            ...prev,
+            progress: { percent: j.percent || 0, message: j.message || '', done: Boolean(j.done), error: j.error || '' },
+            ...(j.done && !j.error ? { result: j.result || null } : {}),
+          })
+          if (j.done) {
+            try {
+              const list = await api('listUpdateDownloads', {})
+              if (!stopped) setUpdateState(prev => ({ ...prev, history: Array.isArray(list) ? list : [] }))
+            } catch {}
+            if (!stopped) {
+              setNotice(j.error
+                ? { kind: 'error', title: L('更新包下载未完成', 'Update download failed'), lines: [j.error] }
+                : { kind: 'ok', title: L('更新包已就绪', 'Update package ready'), text: j.message || L('已下载并校验完成', 'Downloaded and verified') })
+            }
+          }
+        } catch {}
+      }
+      void tick()
+      const timer = setInterval(tick, 1000)
+      return () => { stopped = true; clearInterval(timer) }
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [updateState ? updateState.jobId : ''])
 
     R.useEffect(() => {
       const loc = props.locale
@@ -2241,6 +2368,44 @@ var StudioSharedView = (function () {
         if (cfLogin && cfLogin.loginUrl) props.openExternal(cfLogin.loginUrl)
       },
 
+      runUpdateCheck: (force = true) => {
+        void run('checkUpdate', async () => {
+          const r = await api('checkUpdate', { force: Boolean(force) })
+          setUpdateState(prev => {
+            const stillValid = (r.assets || []).some(a => a.name === prev.assetName && a.kind !== 'checksums')
+            return {
+              ...prev, info: r, checkError: '',
+              assetName: stillValid ? prev.assetName : (r.recommendedAssetName || (r.assets && r.assets[0] && r.assets[0].name) || ''),
+            }
+          })
+          setNotice({
+            kind: r.updateAvailable ? 'ok' : 'warn',
+            title: r.updateAvailable ? L('发现新版本可下载', 'New update available') : L('版本检测结果', 'Version check result'),
+            text: r.message || `${r.currentVersion} → ${r.tagName}`,
+          })
+          return r
+        }, { reload: false })
+      },
+
+      runDownloadUpdate: () => {
+        const assetName = updateState && updateState.assetName
+        void api('downloadUpdate', { assetName: assetName || undefined }).then(r => {
+          setUpdateState(prev => ({
+            ...prev, jobId: r.jobId,
+            progress: { percent: 1, message: L('开始准备下载 GitHub 更新包…', 'Starting download…'), done: false, error: '' },
+            result: null,
+          }))
+        }).catch(e => {
+          setUpdateState(prev => ({ ...prev, progress: { percent: 0, message: K.errText(e), done: true, error: K.errText(e) } }))
+        })
+      },
+
+      openUpdateDir: (dir) => {
+        void api('openUpdateFolder', { dir }).catch(e => {
+          setNotice({ kind: 'error', title: L('打开目录失败', 'Could not open folder'), lines: [K.errText(e)] })
+        })
+      },
+
       runLocalDetect: () => {
         void run('localDetect', async () => {
           const d = await api('detectLocalEnvironment', {})
@@ -2301,7 +2466,7 @@ var StudioSharedView = (function () {
       wizard, showWizardAdv, mappingDraft, tunnelDraft, profileEditor, authForm,
       quickForm, confirmState, portsPanel, cfTunnels, detailBox, settingsDraft,
       autostart, importText, trackingJob, jobProgress, showTokens, probeResults,
-      localDetect, agentInfo, certDraft, cfLogin,
+      localDetect, agentInfo, certDraft, cfLogin, updateState,
     }
     const u = {
       tab: setTab, lang: setLang, theme: setTheme, data: setData, loading: setLoading,
@@ -2312,7 +2477,7 @@ var StudioSharedView = (function () {
       cfTunnels: setCfTunnels, detailBox: setDetailBox, settingsDraft: setSettingsDraft,
       autostart: setAutostart, importText: setImportText, trackingJob: setTrackingJob,
       jobProgress: setJobProgress, showTokens: setShowTokens, probeResults: setProbeResults,
-      localDetect: setLocalDetect, agentInfo: setAgentInfo, certDraft: setCertDraft, cfLogin: setCfLogin,
+      localDetect: setLocalDetect, agentInfo: setAgentInfo, certDraft: setCertDraft, cfLogin: setCfLogin, updateState: setUpdateState,
     }
     const busyLabel = busy ? (busyLabelMap[busy] || L('正在处理…', 'Working…')) : ''
     const vm = { h, L, props, api, s, u, busy, busyLabel, data, actions }

@@ -4,7 +4,7 @@
 
 ## 最终结论
 
-- 单元 + 集成 + 评审回归测试（含本地凭证、MCP stdio 与网页登录专项）：**81 / 81 全部通过（exit code 0，约 34 秒干净退出）**。
+- 单元 + 集成 + 评审回归测试（含本地凭证、MCP stdio、网页登录与 GitHub 更新专项）：**88 / 88 全部通过（exit code 0，约 35 秒干净退出）**。
 - 真实无头 Edge 浏览器 + DSH Host/Client 全链路验证：**独立软件 16 项 + 插件 Host/Client 21 项全部通过，0 未捕获 JS 异常**（`UI_BROWSER_VERIFICATION=PASS`）。
 - 独立托盘宿主 EXE 真实端到端测试：**16 / 16 断言通过（`TRAY_VERIFICATION=PASS`）**。
 - 真实 Cloudflare 命名隧道 + 域名映射公网 E2E：**PASS**（公网 HTTPS 成功返回本地源站内容）。
@@ -87,6 +87,15 @@
 - **生命周期安全**：`startJob` 支持 `loginUrl` 透传与自定义完成消息；取消接口只 kill 该任务自身子进程并标记取消；5 分钟超时自动结束；失败自动恢复此前已签发的有效证书备份；`engine.dispose` 清理所有未完成登录子进程。
 - **界面与接口**：「Cloudflare 授权」顶部新增登录卡片（自动打开默认浏览器 + 可手动「打开登录链接」+「取消登录」+ 每秒轮询状态 + 完成后自动刷新本地检测与引导建隧道）；「本地自动检测」卡片在缺少证书时提供「网页一键登录 CF」直达按钮；新增 `dispatch` 动作 `startCloudflareLogin`/`cancelCloudflareLogin`、CLI `login-web [--no-open] [--json]`、MCP 第 17 个工具 `cf_web_login`、DSH Agent 工具 `cf_web_login`。
 - **验证结果**：`tests/cf-web-login.test.mjs` 6 组全部通过；全量 `npm test` **81 / 81 通过**；`verify-ui.mjs` 增加网页登录卡片渲染断言并 `UI_BROWSER_VERIFICATION=PASS`（浏览器测试中不点击真实登录以避免弹出浏览器打扰用户）。
+
+## 附：GitHub 检测更新与下载更新包验证（2027-01-01 追加）
+
+新增通过 GitHub Releases 检测更新并下载更新包的能力（不自动执行或覆盖运行中的程序）：
+- **版本检测（`src/core/updater.js` + `engine.checkUpdate`）**：查询 `/releases/latest`（404 时回退 `/releases?per_page=10` 排除 draft），semver 版本比较，5 分钟缓存避免 GitHub 匿名限流（403 `x-ratelimit-remaining: 0` 给出明确限流提示并保留 Release 页跳转）。
+- **安全下载与 SHA-256 校验**：`downloadUpdate` 后台任务实时汇报下载与校验进度；下载前先获取 `SHA256SUMS.txt`，计算文件 SHA-256 比对——**哈希不符立即删除下载文件（不留 `.part` 残留）**，通过才原子改名落盘并写 `.meta.json` 回执。接口只按 `assetName` 从 Release 资产清单查找，拒绝任意 URL，资产 URL 域名严格限制为 `github.com`。
+- **安全解压（修复 Windows PowerShell 5.1 兼容性问题）**：测试中发现 Windows 自带 PowerShell 5.1 `Expand-Archive` 会调用 .NET Framework 4.8 不存在的 3 参重载导致 `MethodCountCouldNotFindBest` 失败；改为 `[System.IO.Compression.ZipFile]::OpenRead` 逐条目 `ExtractToFile` 解压，并使用 Base64 `-EncodedCommand` 传参消除转义问题，同时增加 **Zip Slip 路径越界防护**。
+- **全链路接口**：UI 卡片「GitHub 版本更新检测与下载」（资产下拉推荐、百分比进度、SHA256 徽标、打开所在目录仅限 updates 目录内、历史下载回执列表）；CLI `update-check` / `update-download`；MCP 第 18、19 个工具 `check_update` / `download_update`（同步等待完成并返回本地路径）；DSH Agent 工具 `check_update` / `download_update`；`openUpdateFolder` 禁止 Agent 工具调用弹窗且限制目录在 `<dataDir>/updates` 内。
+- **验证结果**：`tests/update-github.test.mjs` 7 组测试全部通过（含本地模拟 GitHub API + 真实 ZIP 打包/解压/校验、损坏文件删除测试）；`verify-ui.mjs` 卡片断言通过；真实 GitHub API 只读冒烟检查返回 `tag=v1.0.0, current=1.0.0, updateAvailable=false`，准确解析出 Release 全部 4 个资产文件；全量 `npm test` **88 / 88 通过**；`verify-tray.mjs` 托盘回归 `PASS`。
 
 ## 附：截图文件（已随发行包收录于 release/screenshots/）
 - `standalone-mappings-light.png`：独立软件浅色主题「域名端口映射」主界面

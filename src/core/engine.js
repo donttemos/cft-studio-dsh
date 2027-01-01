@@ -1,8 +1,8 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import path, { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import {
   APP_ID,
@@ -40,6 +40,7 @@ import {
   resolveCloudflaredDir,
   scanLocalCloudflared,
 } from './autodetect.js'
+import { DEFAULT_UPDATE_REPO, downloadReleaseAsset, fetchGitHubLatestRelease, normalizeRepo } from './updater.js'
 import {
   canonicalJson,
   deepClone,
@@ -119,6 +120,7 @@ export class TunnelEngine {
 
     this.jobs = new Map()
     this._loginChildren = new Set()
+    this._updateCheckCache = new Map()
     this.opLocks = new Map() // per-key in-process async serialization
     this.zonesCache = { at: 0, accountId: '', list: [] }
     this.binaryCache = { at: 0, key: '', info: null }
@@ -2348,7 +2350,11 @@ export class TunnelEngine {
         job.percent = 100
         job.finishedAt = nowIso()
         job.result = result && typeof result === 'object'
-          ? Object.fromEntries(Object.entries({ found: result.found, version: result.version, path: result.path, certPath: result.certPath, loginUrl: result.loginUrl }).filter(([, v]) => v !== undefined))
+          ? Object.fromEntries(Object.entries({
+              found: result.found, version: result.version, path: result.path, certPath: result.certPath, loginUrl: result.loginUrl,
+              filePath: result.filePath, sizeBytes: result.sizeBytes, sha256Verified: result.sha256Verified, extractedDir: result.extractedDir,
+              assetName: result.assetName, releaseUrl: result.releaseUrl,
+            }).filter(([, v]) => v !== undefined))
           : result ?? true
         job.message = result?.message ? String(result.message).slice(0, 400) : (result?.version ? `cloudflared ${result.version} 已就绪` : '完成')
       })
@@ -2377,6 +2383,117 @@ export class TunnelEngine {
     const job = this.jobs.get(id)
     if (!job) return { found: false, job: null }
     return { found: true, job: { id: job.id, type: job.type, label: job.label, step: job.step, percent: job.percent, message: job.message, done: job.done, error: job.error, result: job.result, loginUrl: job.loginUrl || '', startedAt: job.startedAt, finishedAt: job.finishedAt } }
+  }
+
+  // ---------- GitHub update check & package download (with SHA-256 verification) ----------
+  _updatesRootDir() {
+    return join(this.dataDir, 'updates')
+  }
+
+  async checkUpdate(params = {}) {
+    const repo = normalizeRepo(params.repo || process.env.CFT_UPDATE_REPO || DEFAULT_UPDATE_REPO)
+    const apiBase = String(params.apiBase || process.env.CFT_GITHUB_API_BASE || 'https://api.github.com').trim()
+    const cacheKey = `${repo}|${apiBase}`
+    const cached = this._updateCheckCache.get(cacheKey)
+    if (!params.force && cached && Date.now() - cached.at < 5 * 60_000) {
+      return { ...cached.data, cached: true }
+    }
+    const rel = await fetchGitHubLatestRelease({
+      repo,
+      apiBase,
+      currentVersion: APP_VERSION,
+      fetchImpl: this.fetchImpl,
+    })
+    const recommendedAssetName = rel.recommendedAssetName && (rel.assets || []).some(a => a.name === rel.recommendedAssetName && (this.surface !== 'dsh' || a.kind === 'plugin-tgz'))
+      ? rel.recommendedAssetName
+      : (this.surface === 'dsh'
+        ? (rel.assets.find(a => a.kind === 'plugin-tgz') || rel.assets.find(a => a.kind !== 'checksums') || {}).name || ''
+        : rel.recommendedAssetName)
+    const data = {
+      ...rel,
+      recommendedAssetName,
+      surface: this.surface,
+      updatesRootDir: this._updatesRootDir(),
+      message: rel.updateAvailable
+        ? `发现新版本 v${rel.latestVersion}（当前 v${rel.currentVersion}）`
+        : `当前版本 v${rel.currentVersion} 已是最新（GitHub 最新 v${rel.latestVersion}）`,
+    }
+    this._updateCheckCache.set(cacheKey, { at: Date.now(), data })
+    return data
+  }
+
+  downloadUpdate(params = {}) {
+    const extractParam = params.extract
+    const repo = normalizeRepo(params.repo || process.env.CFT_UPDATE_REPO || DEFAULT_UPDATE_REPO)
+    const assetName = String(params.assetName || '').trim()
+    return this.startJob('download-update', '下载 GitHub 更新包', async (progress) => {
+      const release = await this.checkUpdate({ repo, apiBase: params.apiBase, force: params.force === true })
+      progress({ percent: 2, step: 'manifest', message: `已获取 GitHub 版本清单：${release.tagName}` })
+      const meta = await downloadReleaseAsset({
+        release,
+        assetName,
+        fetchImpl: this.fetchImpl,
+        updatesRoot: this._updatesRootDir(),
+        surface: this.surface,
+        extract: extractParam,
+        onProgress: progress,
+      })
+      return {
+        ...meta,
+        version: meta.version,
+        path: meta.filePath,
+        message: meta.sha256Verified
+          ? `已下载 ${meta.assetName} 并通过 SHA-256 校验${meta.extractedDir ? '（已解压到隔离目录）' : ''}`
+          : `已下载 ${meta.assetName}（Release 未提供对应 SHA256 值，请手动核对）`,
+      }
+    })
+  }
+
+  listUpdateDownloads() {
+    const rootDir = this._updatesRootDir()
+    const out = []
+    try {
+      if (!fs.existsSync(rootDir)) return []
+      for (const sub of fs.readdirSync(rootDir)) {
+        const subDir = join(rootDir, sub)
+        try { if (!fs.statSync(subDir).isDirectory()) continue } catch { continue }
+        for (const f of fs.readdirSync(subDir)) {
+          if (!f.endsWith('.meta.json')) continue
+          const meta = readJsonFileSync(join(subDir, f), null)
+          if (!meta || !meta.filePath) continue
+          out.push({
+            assetName: meta.assetName || '',
+            version: meta.version || '',
+            filePath: meta.filePath,
+            sizeBytes: Number(meta.sizeBytes || 0),
+            sha256Verified: Boolean(meta.sha256Verified),
+            extractedDir: meta.extractedDir || '',
+            exists: fs.existsSync(meta.filePath),
+            downloadedAt: meta.downloadedAt || '',
+            releaseUrl: meta.releaseUrl || '',
+          })
+        }
+      }
+    } catch {}
+    return out.sort((a, b) => String(b.downloadedAt).localeCompare(String(a.downloadedAt))).slice(0, 20)
+  }
+
+  async openUpdateFolder(params = {}) {
+    const rootDir = resolve(this._updatesRootDir())
+    const target = resolve(String(params.dir || params.filePath || '').trim() || rootDir)
+    const rel = target === rootDir ? '' : target.slice(rootDir.length + 1)
+    if (target !== rootDir && (!rel || rel.startsWith('..') || path.isAbsolute(rel))) {
+      throw new Error('只能打开本软件更新下载目录内的文件夹')
+    }
+    if (!fs.existsSync(target)) throw new Error(`路径不存在：${target}`)
+    const isWin = process.platform === 'win32'
+    const cmd = isWin ? 'explorer.exe' : (process.platform === 'darwin' ? 'open' : 'xdg-open')
+    await new Promise(resolve => {
+      try {
+        execFile(cmd, [target], { windowsHide: true, timeout: 10000 }, () => resolve())
+      } catch { resolve() }
+    })
+    return { opened: true, dir: target }
   }
 
   // ---------- Autostart ----------

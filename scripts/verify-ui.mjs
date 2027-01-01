@@ -563,6 +563,16 @@ try {
   })()`)
   assert(loginBtnEnabled, '网页一键登录按钮渲染且可点击（浏览器自动化中不实际触发）')
 
+  // GitHub update card renders in settings tab (auto check is cached & non-blocking)
+  await browser.evaluate(`(() => {
+    const tabs = Array.from(document.querySelectorAll('.cfts-tab'))
+    const t = tabs.find(b => (b.textContent || '').includes('设置与诊断')) || tabs[4]
+    if (t) t.click()
+    return true
+  })()`)
+  await browser.waitFor(`document.querySelector('[data-github-update]') && document.querySelector('[data-github-update]').innerText.includes('GitHub 版本更新检测与下载')`, 10000, 'GitHub 更新检测卡片渲染')
+  assert(true, '设置与诊断页渲染「GitHub 版本更新检测与下载」卡片')
+
   // Verify summary view mode renders compact hint rather than full console
   const summaryOk = await browser.evaluate(`(() => {
     const reg = window.__slotRegs.find(r => r.meta.name === 'plugins.bundle.config')

@@ -125,6 +125,35 @@ export function createToolExecutor(engine) {
         const r = await call('createTunnel', { source: src, name: args.name || undefined, protocol: args.protocol || undefined, autoStart: false, start: false, apply: false })
         return { profile: r.profile, authMethod: r.authMethod || r.profile?.authSource || 'api', warnings: r.warnings || [] }
       }
+      case 'check_update': {
+        const r = await call('checkUpdate', { repo: args.repo || undefined, force: Boolean(args.force) })
+        return {
+          currentVersion: r.currentVersion, latestVersion: r.latestVersion, updateAvailable: r.updateAvailable,
+          releaseName: r.releaseName, releaseUrl: r.releaseUrl, publishedAt: r.publishedAt, message: r.message,
+          notes: String(r.notes || '').slice(0, 800),
+          assets: (r.assets || []).map(a => ({ name: a.name, size: a.size, kind: a.kind })),
+          recommendedAssetName: r.recommendedAssetName,
+          hint: '下载请用 download_update（传 assets.name 中的文件名），下载后会校验 SHA-256 并返回本地文件路径，不会自动执行更新。',
+        }
+      }
+      case 'download_update': {
+        const start = await call('downloadUpdate', {
+          repo: args.repo || undefined,
+          assetName: args.assetName || '',
+          extract: args.extract,
+        })
+        const jobId = start.jobId
+        const deadline = Date.now() + 330_000
+        while (Date.now() < deadline) {
+          const j = engine.getJob({ jobId }).job
+          if (j && j.done) {
+            if (j.error) throw new Error(j.error)
+            return j.result || { ok: true }
+          }
+          await new Promise(r => setTimeout(r, 1000))
+        }
+        throw new Error('下载更新包超时（超过 5.5 分钟未完成）')
+      }
       case 'cf_web_login': {
         const sub = String(args.action || 'start').trim().toLowerCase()
         if (sub === 'status') {

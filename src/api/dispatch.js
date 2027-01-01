@@ -14,6 +14,13 @@ export function createDispatcher(engine, { allowShutdown = false, onShutdown = n
     getStatus: p => engine.getSnapshot({ detail: p.detail !== false }),
     getJob: p => engine.getJob(p),
     listJobs: async () => (await engine.getSnapshot({ detail: false })).jobs,
+    checkUpdate: p => engine.checkUpdate(p),
+    downloadUpdate: p => engine.downloadUpdate(p),
+    listUpdateDownloads: () => engine.listUpdateDownloads(),
+    openUpdateFolder: (p, ctx) => {
+      if (ctx.source === 'tool') throw new Error('请复制下载目录路径后手动在文件管理器中打开（Agent 工具不弹出桌面窗口）。')
+      return engine.openUpdateFolder(p)
+    },
 
     saveSettings: p => engine.saveSettings(p.settings || p),
     setApiToken: async p => {

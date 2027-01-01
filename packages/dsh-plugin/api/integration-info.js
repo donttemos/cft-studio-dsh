@@ -65,6 +65,25 @@ export function getMcpToolDefinitions() {
       action: 'create_tunnel',
     },
     {
+      name: 'check_update',
+      description: '通过 GitHub Releases 检测当前软件是否有新版本（默认仓库 donttemos/cft-studio-dsh，只读检测），返回最新版本号、Release 页面链接、更新说明与可下载更新包列表。',
+      inputSchema: obj({
+        repo: { type: 'string', description: '可选：GitHub 仓库 owner/repo，默认 donttemos/cft-studio-dsh' },
+        force: { type: 'boolean', description: '是否绕过 5 分钟缓存强制查询 GitHub（默认 false）' },
+      }),
+      action: 'check_update',
+    },
+    {
+      name: 'download_update',
+      description: '从 GitHub Release 下载指定的更新包（只接收 Release 清单中列出的资产名，拒绝任意 URL），自动比对 Release 的 SHA256SUMS.txt 校验文件完整性；独立版 ZIP 可自动解压到数据目录下的隔离更新目录。绝不自动运行下载的程序。',
+      inputSchema: obj({
+        assetName: { type: 'string', description: 'Release 资产文件名（来自 check_update 返回的 assets.name），省略时自动选择推荐包（DSH 模式选插件 tgz，桌面模式选独立 ZIP）' },
+        repo: { type: 'string', description: '可选 GitHub 仓库 owner/repo' },
+        extract: { type: 'boolean', description: '对 ZIP 资产是否下载后解压（默认独立版 ZIP 解压、插件 tgz 不解压）' },
+      }),
+      action: 'download_update',
+    },
+    {
       name: 'cf_web_login',
       description: '通过 Cloudflare 官方网页登录签发本地 cert.pem 证书（无需 API Token）。action=start 启动后台登录并返回登录链接 loginUrl（autoOpen=true 时自动在系统默认浏览器打开），把链接发给用户完成浏览器授权后，用 action=status 传 jobId 轮询进度直至 done=true。action=cancel 取消登录。',
       inputSchema: obj({
@@ -147,6 +166,8 @@ export function buildAgentIntegrationBundle({ dataDir }) {
     cli: {
       runtimeJsonPath,
       examples: [
+        'cf-tunnel update-check --json',
+        'cf-tunnel update-download --json',
         'cf-tunnel login-web --json',
         'cf-tunnel detect --json',
         'cf-tunnel import-local --file <TunnelID>.json --json',

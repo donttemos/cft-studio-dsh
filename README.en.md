@@ -119,6 +119,20 @@ At the very top of **Cloudflare 授权 (Cloudflare Auth)** is the **「一键打
   - Existing `~/.cloudflared/<TunnelID>.json` credentials: one-click import copies credentials into our isolated directory and can import matching `config.yml` rules. Strictly restricted to UUID-named `.json` files directly inside `~/.cloudflared` (no path traversal), never deletes/modifies source files, never returns `TunnelSecret`, defaults to `apply=false` and `start=false`, and is idempotent.
   - Environment variables `CLOUDFLARE_API_TOKEN` / `CF_API_TOKEN` / `TUNNEL_TOKEN` presence (values never displayed).
 
+### Check for updates & download packages from GitHub
+In **设置与诊断 (Settings & Diagnostics)** open the **「GitHub 版本更新检测与下载」** card:
+
+- **Version check**: queries GitHub Releases (`donttemos/cft-studio-dsh` by default, `--repo owner/repo` or `repo` param supported), compares versions with semver (`v` prefixes and prereleases handled), caches results for 5 minutes to respect GitHub's rate limit, and always offers a direct link to the Releases page.
+- **Package download with SHA-256 verification**: pick a `.zip` / `.tgz` asset (auto-recommends plugin `.tgz` in DSH mode or standalone `.zip` on Windows desktop). Downloads show live percent progress and automatically fetch the release's `SHA256SUMS.txt` to verify SHA-256 — **if the hash mismatches, the downloaded file is deleted immediately**.
+- **Safe & non-disruptive**: only asset names listed on the GitHub release manifest are accepted (never arbitrary URLs). Standalone ZIPs are extracted into an isolated `<dataDir>/updates/v<version>/extracted` directory (with Zip Slip protection). Downloaded packages are **never auto-executed and never overwrite the running EXE** — run the new `CfTunnelStudio.exe` from the extracted folder (shares `~/.cf-tunnel-studio` config) or copy files manually.
+- **CLI & Agents**:
+  ```bash
+  cf-tunnel update-check --json
+  cf-tunnel update-download --json
+  cf-tunnel update-download --asset cft-studio-dsh-1.0.0.tgz --json
+  ```
+  MCP tools `check_update` and `download_update` (waits for verification and returns local paths), as well as DSH tool actions `check_update` and `download_update`, are included.
+
 ### A. Standard MCP Server (stdio)
 A ready-to-run MCP stdio server ships as `mcp-server.mjs` in the npm package root and as `app/src/mcp-server.mjs` (plus `cf-tunnel-mcp.cmd`) in the standalone app.
 
@@ -138,7 +152,7 @@ Open **设置与诊断 → 各家 Agent / CLI 一键操作配置** to copy ready
   command = "node"
   args = ["C:/path/to/mcp-server.mjs"]
   ```
-- **17 safe MCP tools**: `status`, `detect_local`, `list_mappings`, `one_click_map` (domain + port → auto pick/create tunnel, DNS, start, returns `publicUrl`), `create_tunnel`, `cf_web_login` (start/status/cancel web login so an Agent can hand `loginUrl` to the user and poll), `import_local`, `apply`, `start`, `stop`, `restart`, `quick_tunnel`, `stop_quick_tunnel`, `check_target`, `test_public_url`, `delete_mapping`, `get_logs`.
+- **19 safe MCP tools**: `status`, `detect_local`, `list_mappings`, `one_click_map` (domain + port → auto pick/create tunnel, DNS, start, returns `publicUrl`), `create_tunnel`, `cf_web_login` (start/status/cancel web login so an Agent can hand `loginUrl` to the user and poll), `import_local`, `check_update` / `download_update` (GitHub version check and SHA-256-verified package download), `apply`, `start`, `stop`, `restart`, `quick_tunnel`, `stop_quick_tunnel`, `check_target`, `test_public_url`, `delete_mapping`, `get_logs`.
 - **Security**: no secret fields in any tool schema or response, never overwrites conflicting DNS, cannot install binaries, change autostart, delete remote Cloudflare tunnels, or shut down the host. When run inside DSH's Electron runtime, `agent-info` automatically includes `env: { ELECTRON_RUN_AS_NODE: "1" }`.
 
 ### B. CLI (machine-readable `--json`)

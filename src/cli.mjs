@@ -44,6 +44,8 @@ function usage() {
   start-all | stop-all
   quick --port 3000 [--host 127.0.0.1] [--scheme http] [--stop <quickId>]
   login-web [--no-open] [--json]                   网页一键登录 Cloudflare（自动打开官方授权网页签发本地 cert.pem，无需 API Token）
+  update-check [--repo owner/repo] [--force] [--json]  通过 GitHub Releases 检测是否有新版本及可用更新包
+  update-download [--asset <文件名>] [--repo owner/repo] [--no-extract] [--json]  下载 GitHub 更新包并校验 SHA-256（ZIP 默认自动解压）
   login --token <Cloudflare_API_Token> [--account-id <ID>]  验证并保存 API Token
   logout                                           清除已存 API Token
   install-cloudflared [--force]                    下载/安装 cloudflared 到数据目录
@@ -207,6 +209,52 @@ async function main() {
           if (!flags.json && result.status?.publicUrl) {
             result = `快速隧道已启动：${result.status.publicUrl}\n转发目标：${result.status.targetUrl}\n${result.warning || ''}\n停止命令：cf-tunnel quick --stop ${result.status.id}\n`
           }
+        }
+        break
+      }
+      case 'update-check': {
+        const r = await engine.checkUpdate({ repo: flags.repo || '', force: Boolean(flags.force) })
+        if (flags.json) result = r
+        else {
+          result = [
+            `当前版本：v${r.currentVersion}，GitHub 最新：${r.tagName} → ${r.updateAvailable ? '有可用更新！' : '已是最新'}`,
+            `Release 页面：${r.releaseUrl}`,
+            `可下载更新包：`,
+            ...r.assets.map(a => `  - ${a.name}（${(a.size / 1024 / 1024).toFixed(2)} MB，${a.kind}）`),
+            `推荐下载：cf-tunnel update-download${r.recommendedAssetName ? ` --asset ${r.recommendedAssetName}` : ''}`,
+          ].join('\n')
+        }
+        break
+      }
+      case 'update-download': {
+        const start = await engine.downloadUpdate({
+          repo: flags.repo || '',
+          assetName: flags.asset || '',
+          extract: flags['no-extract'] ? false : undefined,
+        })
+        const jobId = start.jobId
+        let lastPct = -1
+        while (true) {
+          await new Promise(r => setTimeout(r, 500))
+          const j = engine.getJob({ jobId }).job
+          if (!j) throw new Error('下载任务状态丢失')
+          if (!flags.json && (j.percent !== lastPct || j.done)) {
+            process.stderr.write(`\r${String(j.percent).padStart(3)}% ${j.message}            `)
+            lastPct = j.percent
+          }
+          if (j.done) {
+            if (!flags.json) process.stderr.write('\n')
+            if (j.error) throw new Error(j.error)
+            result = j.result
+            break
+          }
+        }
+        if (!flags.json) {
+          result = [
+            `更新包已下载：${result.filePath}`,
+            result.sha256Verified ? 'SHA-256 校验：通过 ✓' : 'SHA-256 校验：未匹配到清单项（请手动核对）',
+            result.extractedDir ? `解压目录：${result.extractedDir}` : '说明：.tgz 插件包可在 DSH 插件管理器中选择本地 .tgz 安装，或运行 npm pack / 解压安装。',
+          ].join('\n')
         }
         break
       }

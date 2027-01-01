@@ -189,7 +189,7 @@ cf-tunnel quick --port 3000
   command = "node"
   args = ["C:/path/to/mcp-server.mjs", "--data-dir", "C:/Users/you/.cf-tunnel-studio"]
   ```
-- **提供的 17 个 MCP 安全工具**：`status`、`detect_local`、`list_mappings`、`one_click_map`（参数给域名+端口即一键选/建隧道、写 DNS、启动并返回公网地址）、`create_tunnel`（`auto`/`cert` 本地凭证模式）、`cf_web_login`（Agent 发起网页登录拿到 `loginUrl` 交给用户授权，再轮询状态）、`import_local`（导入本地凭据）、`apply`、`start`、`stop`、`restart`、`quick_tunnel`、`stop_quick_tunnel`、`check_target`、`test_public_url`、`delete_mapping`、`get_logs`。
+- **提供的 19 个 MCP 安全工具**：`status`、`detect_local`、`list_mappings`、`one_click_map`（参数给域名+端口即一键选/建隧道、写 DNS、启动并返回公网地址）、`create_tunnel`（`auto`/`cert` 本地凭证模式）、`cf_web_login`（Agent 发起网页登录拿到 `loginUrl` 交给用户授权，再轮询状态）、`import_local`（导入本地凭据）、`check_update` / `download_update`（GitHub 检测更新、按资产名下载并 SHA-256 校验）、`apply`、`start`、`stop`、`restart`、`quick_tunnel`、`stop_quick_tunnel`、`check_target`、`test_public_url`、`delete_mapping`、`get_logs`。
 - **MCP 权限与密钥边界**：
   - 工具参数**不含** `apiToken` / `tunnelToken` 等密钥字段，也不会返回 `TunnelSecret` 或私钥；
   - 绝不覆盖冲突 DNS（`allowDnsOverwrite: false`）；`import_local` 只能读 `.cloudflared` 目录下的凭据 `.json`；
@@ -220,7 +220,31 @@ cf-tunnel agent-info --json
 
 所有命令加 `--json` 时输出机器可读 JSON，出错时以非零退出码退出并在 stderr 输出 `{"ok":false,"error":"..."}`，方便任何脚本或 CLI Agent 解析。
 
-#### 方式 C：DSH 内置 Agent 工具与本地 HTTP API
+#### 方式 C：通过 GitHub 检测更新并下载更新包
+
+面板「**设置与诊断 → GitHub 版本更新检测与下载**」卡片提供可视化版本管理与下载（独立软件和 DSH 插件通用）：
+
+- **版本检测**：调用 GitHub Releases API（默认仓库 `donttemos/cft-studio-dsh`，可用 `--repo owner/name` 或自定义仓库参数指定 Fork），按语义化版本（semver）比较当前版本与最新 tag（支持 `v1.2.3`、预发布号比较）。内置 **5 分钟结果缓存**避免触发 GitHub 匿名 API 60 次/小时限额；「检测更新」按钮可强制刷新；遇到限流或网络异常时给出清晰提示并保留「GitHub Release 页」一键跳转兜底。
+- **按 Release 资产清单下载更新包**：展示 `standalone-*.zip`（独立版）、`cft-studio-dsh-*.tgz`（插件）、`source-*.zip` 等资产大小供选择（DSH 模式默认推荐插件 `.tgz`，桌面模式默认推荐独立 ZIP）。后台任务实时显示下载百分比、MB 进度与 SHA 校验进度。
+- **SHA-256 完整性校验（默认强制核验）**：自动拉取同一 Release 中的 `SHA256SUMS.txt` 计算并比对 SHA-256；**哈希不匹配立即删除已下载文件并报错**，绝不保留可疑文件；校验结果与路径同时写入 `.meta.json` 回执，重开面板可在「最近已下载的更新包」列表查看。
+- **安全解压与不自动覆盖运行文件**：
+  - 下载接口**只接受 Release 清单中列出的资产名（`assetName`），不接受任意 URL**，防止提示词注入诱导下载外部恶意链接；下载链接域名限制为 `github.com`。
+  - 独立版 ZIP 下载校验后自动解压到 `<数据目录>/updates/v<版本>/extracted`（Windows 使用逐条目 `ZipArchive` 解压并做 **Zip Slip 路径越界防护**）。
+  - **不会自动执行下载的程序，也不会在软件运行中强行覆盖自身 EXE**（避免文件占用或损坏）。你可以直接到「解压目录」运行新版 `CfTunnelStudio.exe`（配置与 `~/.cf-tunnel-studio` 数据目录共享），或确认后手动复制覆盖；插件 `.tgz` 可在 DSH 插件管理器选择本地安装或到插件页更新。
+- **Agent / CLI 一键检测与下载**：
+  ```bash
+  # 检测是否有新版本
+  cf-tunnel update-check --json
+
+  # 下载推荐更新包（自动 SHA-256 校验与解压）
+  cf-tunnel update-download --json
+
+  # 下载指定 Release 中的资产（先用 update-check 查看文件名）
+  cf-tunnel update-download --asset cft-studio-dsh-1.0.0.tgz --json
+  ```
+  MCP 工具提供 **`check_update`** 和 **`download_update`**（同步等待下载与校验完成并返回本地路径），DSH 的 `cf_tunnel_studio` 工具同样新增了这两个动作。所有下载操作都不会自动执行更新文件。
+
+#### 方式 D：DSH 内置 Agent 工具与本地 HTTP API
 
 - DSH 内置 Agent 工具 **`cf_tunnel_studio`** 已新增 `detect_local` 与 `import_local` 动作，`create_tunnel` 支持 `source: auto | api | cert`。
 - 独立管理台运行期间，外部 Agent 也可读取数据目录 `runtime.json` 中的 `url` 和 `key`，调用 `POST <url>/api/action`（Header `Authorization: Bearer <key>`，Body `{"action":"detectLocalEnvironment","params":{}}` 等）。
@@ -260,7 +284,7 @@ cf-tunnel agent-info --json
 环境要求：Node.js ≥ 20.11（推荐 22），Windows 下编译托盘 EXE 使用系统自带 `.NET Framework` 的 `csc.exe`（无需 Visual Studio）。核心运行时**零第三方 npm 依赖**。
 
 ```bash
-npm test                      # 81 项单元/集成/回归测试（假 cloudflared + 本地模拟 CF API，绝不触碰真实进程）
+npm test                      # 88 项单元/集成/回归测试（假 cloudflared + 本地模拟 CF API，绝不触碰真实进程）
 npm run build                 # 同步核心、生成 client.js（原子写入）、编译托盘 EXE、组装独立目录
 npm run verify:ui             # 无头 Edge 真实浏览器 + DSH Host/Client 全链路验证
 npm run verify:tray           # 独立托盘 EXE 端到端验证（单实例、看门狗自愈等）
