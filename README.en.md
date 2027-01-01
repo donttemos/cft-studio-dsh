@@ -1,0 +1,122 @@
+# CF Tunnel Studio
+
+[中文（默认）](./README.md) | [English](./README.en.md)
+
+> A **Cloudflare Tunnel** management tool that maps **public domains** to **specific local ports (or LAN device ports)**.
+> One shared core engine, two delivery forms: a **DSH plugin (npm package `cft-studio-dsh`)** and a **Windows standalone tray app (tray host + browser console + CLI with a bundled Node.js runtime — zero environment setup)**.
+
+[![npm version](https://img.shields.io/npm/v/cft-studio-dsh?label=npm%3A%20cft-studio-dsh)](https://www.npmjs.com/package/cft-studio-dsh)
+[![GitHub release](https://img.shields.io/github/v/release/donttemos/cft-studio-dsh)](https://github.com/donttemos/cft-studio-dsh/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+
+- **GitHub**: <https://github.com/donttemos/cft-studio-dsh>
+- **npm package**: <https://www.npmjs.com/package/cft-studio-dsh>
+- **Standalone download**: <https://github.com/donttemos/cft-studio-dsh/releases/latest>
+
+![CF Tunnel Studio Console](./docs/screenshots/standalone-mappings-light.png)
+
+---
+
+## 🔗 Related Plugin & Quick Navigation
+
+This project is a companion to the author's **DSH intranet tunnel plugin, DSH Tunnel Console**. Each works on its own, and they can also run side by side:
+
+| Plugin | Focus | Links & quick entry |
+| --- | --- | --- |
+| **CF Tunnel Studio** (this project, npm: `cft-studio-dsh`) | Maps **any public domain to any local/LAN port** (NAS, web services, internal servers; HTTP/HTTPS/TCP/SSH/RDP/SMB) with multi-tunnel and multi-mapping management. **Never edits `~/.cloudflared/config.yml`** and never disrupts DSH's own tunnel. | - npm: <https://www.npmjs.com/package/cft-studio-dsh><br>- GitHub: <https://github.com/donttemos/cft-studio-dsh><br>- In DSH: sidebar **CF 穿透 / CF Tunnel** icon, or **Settings → CF Tunnel Studio** |
+| **DSH Tunnel Console** (DSH intranet tunnel plugin, npm: `dsh-tunnel-console`) | Focuses on exposing the **DSH Web UI itself** to the internet via Cloudflare Tunnel or ZeroNews with a fixed reverse proxy, time-limited short access codes, temporary share links, device pairing, and signed-in device management. | - npm: <https://www.npmjs.com/package/dsh-tunnel-console><br>- GitHub: <https://github.com/donttemos/dsh-tunnel-console><br>- One-click jump inside DSH: with CF Tunnel Studio installed, go to **Settings → CF Tunnel Studio → 设置与诊断 (Settings & Diagnostics)** and click **「一键打开 DSH 内网穿透控制台设置」** (uses DSH's native `settingsNavigation.open({ section: 'tunnel-console' })`). |
+
+> **Safe coexistence**: neither plugin overwrites the other's tunnel configuration. DSH Tunnel Console manages `~/.cloudflared/config.yml` and a fixed proxy port, whereas CF Tunnel Studio keeps all configs, credentials, and logs in its own data directory (`~/.cf-tunnel-studio` by default) and verifies process ownership before stopping any process.
+
+---
+
+## 1. Two forms, one engine
+
+| Form | Best for | Entry points | How to get it |
+| --- | --- | --- | --- |
+| **DSH Plugin** (npm: `cft-studio-dsh`) | Manage tunnels inside DSH and let the agent query or manage mappings with least-privilege tools | Sidebar **CF 穿透 / CF Tunnel** panel icon, **Settings → CF Tunnel Studio**, bundle detail page section, `/cf-tunnel-studio` slash command, `cf_tunnel_studio` agent tool | npm package **`cft-studio-dsh`** (source in `packages/dsh-plugin/`) |
+| **Windows Standalone** | Tunnels without DSH running, auto-start at Windows sign-in, pure CLI automation | Unzip → run `CfTunnelStudio.exe` → system tray icon → "Open console" (browser on `127.0.0.1`) or `cf-tunnel.cmd` | [GitHub Releases](https://github.com/donttemos/cft-studio-dsh/releases/latest) (`cf-tunnel-studio-standalone-v1.0.0-win-x64.zip`, bundled `node.exe`) |
+
+Both forms share `~/.cf-tunnel-studio` by default, coordinate through cross-process file locks with heartbeat renewal, and verify process ownership (exact CLI args + data-dir path + Windows `CreationDate` to rule out PID reuse) before touching any `cloudflared` process. Tunnels keep running in the background by default when the UI closes or the plugin reloads.
+
+## 2. Key features
+
+- **Domain ↔ port mappings**: target `127.0.0.1` or any LAN IP (e.g., a NAS at `192.168.1.50`); `HTTP`, `HTTPS` (optional skip TLS verify), `TCP`, `SSH`, `RDP`, `SMB`; path-regex ingress rules (`^/v1` → `3001`), `httpHostHeader`, SNI, timeouts; live local-port probe, public URL probe with Ray ID, and Cloudflare Access coverage check.
+- **Three tunnel sources**: create local-managed tunnels via API (no `cert.pem` needed; `cloudflared tunnel ingress validate` before every write with automatic backups); adopt existing tunnels (Dashboard-managed remote ingress is **merged incrementally** preserving unrelated rules and `warp-routing`, exact managed hosts prioritized over wildcards, catch-all last); import Tunnel Tokens stored in a permission-restricted `--token-file` (never on the command line).
+- **DNS & conflict safety**: automatic Zone matching and `CNAME → <tunnelId>.cfargotunnel.com` with proxy enabled. Conflicting A/AAAA/CNAME records are **never overwritten by default** — conflicts are listed and require explicit user confirmation. Renaming a mapping cleans up stale CNAMEs only when no other mapping references them.
+- **Quick Tunnels**: login-free `*.trycloudflare.com` temporary URLs (Cloudflare may rate-limit shared exit IPs with HTTP 429; the UI explains this clearly).
+- **Health, watchdog & verified binary**: metrics `/ready` + HA connection metrics + log events distinguish a running process from real edge connectivity; backoff restart with circuit breaker; HTTP/2 / QUIC / auto selection. `cloudflared` downloads come from official GitHub Releases by default (optional user-configured mirror prefix) and **must pass Cloudflare Authenticode signature verification on Windows** before execution.
+
+## 3. Installation & quick start
+
+### A. DSH Plugin (npm package: `cft-studio-dsh`)
+
+Install from npm via DSH's **Plugins → Add plugin → from npm** using:
+
+```text
+cft-studio-dsh
+```
+
+Or from your profile directory (e.g. `~/.dsh/profiles/desktop`):
+
+```bash
+pnpm add cft-studio-dsh
+```
+
+Enable `cft-studio-dsh`, and the **CF 穿透 / CF Tunnel** icon appears in the left sidebar. You can also install from the release `.tgz` (`cft-studio-dsh-1.0.0.tgz`) or directly from the local directory `packages/dsh-plugin`.
+
+**First-time setup**:
+
+1. If `cloudflared` is missing, click **Install cloudflared** in the banner (installs into the plugin's own data directory without admin rights).
+2. Open **Cloudflare 授权 (Cloudflare Auth)**, paste an API Token with:
+   - Account → **Cloudflare Tunnel → Edit**
+   - Zone → **DNS → Edit**
+   - Zone → **Zone → Read**
+   Click **Verify & save** (Account ID auto-detects if left blank).
+3. On **域名端口映射 (Mappings)**, enter a public domain (`nas.example.com`) and local port (`5000`), then click **创建映射并上线 (Create & go live)**.
+
+Slash commands: `/cf-tunnel-studio status`, `/cf-tunnel-studio add nas.example.com 5000`, `/cf-tunnel-studio list`, `/cf-tunnel-studio quick 3000`.
+Agent tool: `cf_tunnel_studio` (tokens and secrets are never passed through model context; destructive DNS overwrite, remote tunnel deletion, and binary installation are blocked for the agent).
+
+### B. Windows standalone
+
+1. Download and unzip `cf-tunnel-studio-standalone-v1.0.0-win-x64.zip` from [GitHub Releases](https://github.com/donttemos/cft-studio-dsh/releases/latest) to a normal folder (e.g. `D:\Tools\cf-tunnel-studio`).
+2. Run `CfTunnelStudio.exe` and double-click the blue cloud tray icon (or right-click → open console).
+3. The tray menu supports start/stop all tunnels, Windows auto-start toggle, and exit with or without keeping tunnels running.
+
+### C. CLI
+
+The standalone bundle includes `cf-tunnel.cmd` using its bundled `runtime\node.exe` (or run `node src/cli.mjs` from source):
+
+```bash
+cf-tunnel status
+cf-tunnel add --domain app.example.com --port 3000 --new-tunnel my-tunnel
+cf-tunnel add --domain router.example.com --port 80 --host 192.168.1.1 --scheme http
+cf-tunnel stop <profileId>
+cf-tunnel quick --port 3000
+```
+
+## 4. Protocol & security notes
+
+- `HTTP`/`HTTPS` mappings are directly accessible in a browser at `https://<domain>`. `TCP`/`SSH`/`RDP`/`SMB` ingress rules are supported, but public clients must connect through `cloudflared access` or **Cloudflare WARP**.
+- Protect sensitive public endpoints (NAS, admin panels) with **Cloudflare Access** policies.
+- The standalone server binds only to `127.0.0.1`, enforces Host/Origin checks and CSRF headers with `SameSite=Strict` cookies. DSH HTTP routes require authentication and verify `owner` peer (`403` otherwise).
+- Secrets are encrypted at rest with Windows DPAPI (mirrored to `ctx.credentials` in DSH) or AES-256-GCM (`0600`) elsewhere, and are redacted from logs and exports.
+
+## 5. Development & build
+
+Requires Node.js ≥ 20.11 (22 recommended). Zero third-party runtime npm dependencies.
+
+```bash
+npm test
+npm run build
+npm run verify:ui
+npm run verify:tray
+npm run package
+```
+
+See `docs/ARCHITECTURE.md` and `docs/VERIFICATION.md` for architecture details and verification reports.
+
+## License
+
+[MIT](./LICENSE)

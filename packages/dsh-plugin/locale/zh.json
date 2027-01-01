@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "CF Tunnel Studio（端口域名穿透）",
+    "description": "以 Cloudflare Tunnel 为通道，把任意本地端口（含局域网设备端口）映射到指定公网域名（npm 包名 cft-studio-dsh）。支持一键新建/接管隧道、导入 Tunnel Token、DNS CNAME 与本地/远端 ingress 自动同步、DNS 冲突保护、HTTP/2 与 QUIC 协议切换、断线自愈与临时快速隧道。可在左侧导航「CF 穿透」、设置 → CF Tunnel Studio 或插件详情页打开管理台，或用 /cf-tunnel-studio status 等命令查看与操作；密钥仅加密保存在本机。另提供关联插件「DSH 内网穿透控制台（dsh-tunnel-console）」一键快捷导航。"
+  }
+}

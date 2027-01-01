@@ -1,0 +1,63 @@
+{
+  "name": "cft-studio-dsh",
+  "version": "1.0.0",
+  "type": "module",
+  "license": "MIT",
+  "author": "donttemos <donttemo@gmail.com>",
+  "homepage": "https://github.com/donttemos/cft-studio-dsh",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/donttemos/cft-studio-dsh.git",
+    "directory": "packages/dsh-plugin"
+  },
+  "bugs": {
+    "url": "https://github.com/donttemos/cft-studio-dsh/issues"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "cloudflare",
+    "cloudflare-tunnel",
+    "tunnel",
+    "port-forwarding",
+    "intranet-penetration",
+    "reverse-proxy"
+  ],
+  "description": "CF Tunnel Studio — 通过 Cloudflare Tunnel 将公网域名映射到指定本地端口，支持多隧道、DNS/ingress 自动同步与本地控制台。",
+  "icon": "./icon.svg",
+  "engines": {
+    "dsh": "^0.4.0-rc.2"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./README.md": "./README.md",
+    "./README.zh.md": "./README.zh.md",
+    "./README.en.md": "./README.en.md"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "core",
+    "api",
+    "cordis.patch.yml",
+    "icon.svg",
+    "locale/*.json",
+    "README.md",
+    "README.zh.md",
+    "README.en.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  }
+}

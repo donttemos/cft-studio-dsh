@@ -1,0 +1,4 @@
+- insert:
+    - id: cf-tunnel-studio
+      name: 'cft-studio-dsh'
+      config: {}

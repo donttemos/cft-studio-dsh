@@ -1,0 +1,54 @@
+{
+  "standalone": {
+    "loginPageProtected": true
+  },
+  "dshClient": {
+    "slots": [
+      {
+        "name": "main",
+        "key": "cf-tunnel-studio"
+      },
+      {
+        "name": "sidebar.panellist",
+        "id": "cf-tunnel-studio"
+      },
+      {
+        "name": "settings.section",
+        "id": "cf-tunnel-studio"
+      },
+      {
+        "name": "settings.section.icon",
+        "id": "cf-tunnel-studio"
+      },
+      {
+        "name": "plugins.bundle.config",
+        "key": "cft-studio-dsh"
+      }
+    ],
+    "themeCardBg": "rgb(30, 41, 59)"
+  },
+  "screenshots": [
+    {
+      "file": "C:\\Users\\29840\\Documents\\deepseek-harness\\default-workspace\\cf-tunnel-studio\\build\\verification\\standalone-mappings-light.png",
+      "bytes": 38425
+    },
+    {
+      "file": "C:\\Users\\29840\\Documents\\deepseek-harness\\default-workspace\\cf-tunnel-studio\\build\\verification\\standalone-tunnels.png",
+      "bytes": 32312
+    },
+    {
+      "file": "C:\\Users\\29840\\Documents\\deepseek-harness\\default-workspace\\cf-tunnel-studio\\build\\verification\\standalone-settings-dark.png",
+      "bytes": 34838
+    },
+    {
+      "file": "C:\\Users\\29840\\Documents\\deepseek-harness\\default-workspace\\cf-tunnel-studio\\build\\verification\\standalone-mobile-390px.png",
+      "bytes": 48397
+    },
+    {
+      "file": "C:\\Users\\29840\\Documents\\deepseek-harness\\default-workspace\\cf-tunnel-studio\\build\\verification\\dsh-plugin-panel-dark-tokens.png",
+      "bytes": 46809
+    }
+  ],
+  "exceptions": [],
+  "ok": true
+}

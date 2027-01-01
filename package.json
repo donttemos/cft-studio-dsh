@@ -1,0 +1,35 @@
+{
+  "name": "cf-tunnel-studio",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "CF Tunnel Studio — Cloudflare Tunnel 端口到域名穿透管理工具（DSH 插件 npm: cft-studio-dsh + Windows 独立软件）",
+  "license": "MIT",
+  "author": "donttemos <donttemo@gmail.com>",
+  "homepage": "https://github.com/donttemos/cft-studio-dsh",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/donttemos/cft-studio-dsh.git"
+  },
+  "bugs": {
+    "url": "https://github.com/donttemos/cft-studio-dsh/issues"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "cloudflare-tunnel",
+    "port-forwarding",
+    "intranet-penetration",
+    "cft-studio-dsh"
+  ],
+  "engines": {
+    "node": ">=20.11"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "build": "node scripts/build.mjs",
+    "verify:ui": "node scripts/verify-ui.mjs",
+    "verify:tray": "node scripts/verify-tray.mjs",
+    "package": "node scripts/package.mjs"
+  }
+}

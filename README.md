@@ -1,0 +1,197 @@
+# CF Tunnel Studio
+
+[中文（默认）](./README.md) | [English](./README.en.md)
+
+> 以 **Cloudflare Tunnel** 为通道，把**公网域名**灵活映射到**指定本地端口（或局域网设备端口）**的内网穿透管理工具。
+> 同一套核心引擎，两种交付形态：**DSH 插件（npm 包名 `cft-studio-dsh`）** 与 **Windows 独立软件（托盘常驻 + 浏览器管理台 + CLI，内置 Node 运行时免配置）**。
+
+[![npm version](https://img.shields.io/npm/v/cft-studio-dsh?label=npm%3A%20cft-studio-dsh)](https://www.npmjs.com/package/cft-studio-dsh)
+[![GitHub release](https://img.shields.io/github/v/release/donttemos/cft-studio-dsh)](https://github.com/donttemos/cft-studio-dsh/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+[![DSH](https://img.shields.io/badge/DSH-%5E0.4.0--rc.2-5b7cfa)](https://github.com/donttemos/cft-studio-dsh)
+
+- **GitHub 仓库**：<https://github.com/donttemos/cft-studio-dsh>
+- **npm 插件包**：<https://www.npmjs.com/package/cft-studio-dsh>
+- **独立软件下载**：<https://github.com/donttemos/cft-studio-dsh/releases/latest>
+
+![CF Tunnel Studio 管理台](./docs/screenshots/standalone-mappings-light.png)
+
+---
+
+## 🔗 关联插件与快捷导航
+
+本仓库与同作者的 **DSH 内网穿透插件（DSH Tunnel Console）** 互为配套、可独立使用也可同时安装：
+
+| 插件 | 定位与适合场景 | 安装 / 直达链接 |
+| --- | --- | --- |
+| **CF Tunnel Studio**（本项目，npm: `cft-studio-dsh`） | 面向**任意业务端口与任意公网域名**的映射（NAS、Web 服务、内网服务器等，支持 HTTP/HTTPS/TCP/SSH/RDP/SMB），多隧道与多映射管理；**不修改 `~/.cloudflared/config.yml`**，不打断 DSH 自身的穿透隧道。 | - npm：<https://www.npmjs.com/package/cft-studio-dsh><br>- GitHub：<https://github.com/donttemos/cft-studio-dsh><br>- DSH 内入口：左侧「CF 穿透」图标 / 设置 → CF Tunnel Studio（端口穿透） |
+| **DSH Tunnel Console**（DSH 内网穿透插件，npm: `dsh-tunnel-console`） | 专注把 **DSH 自身的 Web 管理界面**通过 Cloudflare Tunnel / ZeroNews 一键穿透到公网，并提供固定反向代理、限时短码登录、临时分享链接、设备配对与登录设备管理。 | - npm：<https://www.npmjs.com/package/dsh-tunnel-console><br>- GitHub：<https://github.com/donttemos/dsh-tunnel-console><br>- DSH 内快捷跳转：安装 CF Tunnel Studio 后，在 **设置 → CF Tunnel Studio（端口穿透）→ 设置与诊断 →「关联插件与快捷导航」** 点击「**一键打开 DSH 内网穿透控制台设置**」即可直达（底层使用 DSH 原生 `settingsNavigation.open({ section: 'tunnel-console' })`） |
+
+> **共存安全**：两者互不覆盖对方的隧道配置。DSH Tunnel Console 管理 `~/.cloudflared/config.yml` 与固定代理端口；CF Tunnel Studio 的全部配置、凭据、日志都放在独立数据目录（默认 `~/.cf-tunnel-studio`），并通过进程归属多重核验避免误操作其它 `cloudflared` 进程。
+
+---
+
+## 一、两种形态怎么选
+
+| 形态 | 适合场景 | 运行方式与入口 | 获取方式 |
+| --- | --- | --- | --- |
+| **DSH 插件**（npm：`cft-studio-dsh`） | 日常使用 DSH，希望直接在 DSH 内管理穿透、让 Agent 用工具查询/增删映射 | 左侧导航「**CF 穿透**」图标（一级完整面板）、**设置 → CF Tunnel Studio（端口穿透）**、插件详情页管理区块、`/cf-tunnel-studio` 聊天命令、Agent 工具 `cf_tunnel_studio` | npm 包名 **`cft-studio-dsh`**（`packages/dsh-plugin/` 即对应源码目录） |
+| **独立软件**（Windows 便携版） | 不开 DSH 也想穿透、想让穿透随 Windows 登录常驻后台、需要纯命令行批量操作 | 解压 ZIP → 双击 `CfTunnelStudio.exe` → 右下角托盘图标 →「打开管理控制台」（浏览器打开 `127.0.0.1` 随机回环端口）或运行 `cf-tunnel.cmd` | [GitHub Releases 下载](https://github.com/donttemos/cft-studio-dsh/releases/latest)（`cf-tunnel-studio-standalone-v1.0.0-win-x64.zip`，内置 `node.exe`） |
+
+**两种形态共享同一套核心与数据：**
+- 默认共用数据目录 `~/.cf-tunnel-studio`（Windows 即 `%USERPROFILE%\.cf-tunnel-studio`）。在 DSH 插件里配的域名映射，打开独立软件就能看到并继续操作，反之亦然。
+- **跨进程安全锁与进程归属核验**：两边同时操作同一隧道时不会重复拉起第二个 `cloudflared`；停止前会精确核对命令行参数、数据目录归属与进程 `CreationDate`（防 PID 复用），不误杀其它进程。
+- **生命周期隔离**：默认开启「关闭控制台 / 重载 DSH 插件时保持隧道后台运行」，界面只是查看与控制面板。
+
+## 二、核心功能
+
+1. **域名 ↔ 端口映射（主功能）**
+   - 目标地址支持 `127.0.0.1`（默认）或局域网 IP（如 `192.168.1.50` 的 NAS、路由器或另一台主机）。
+   - 源站协议：`HTTP`、`HTTPS`（可跳过自签名 TLS 验证）、`TCP`、`SSH`、`RDP`、`SMB`。
+   - 支持 ingress **路径正则**（同一域名下 `^/v1` → `3001`、`^/v2` → `3002`，路径规则优先于泛域名规则）；支持 `httpHostHeader`、`originServerName`（SNI）、`connectTimeout` 等高级参数。
+   - 每条映射实时显示本地端口监听状态、隧道健康、一键测试公网可达性（HTTP 状态码 + Ray ID）与查询 **Cloudflare Access** 保护状态。
+2. **三种隧道来源**
+   - **新建本地托管隧道（推荐）**：Cloudflare API 创建 `config_src=local` 隧道，自动生成本地 `credentials.json` 与独立 `config.yml`（写前用 `cloudflared tunnel ingress validate` 预检并自动备份），**无需 `cert.pem`**。
+   - **接管已有隧道**：自动识别 Dashboard 托管（远端 ingress 通过 API **增量合并**，保留其它规则与 `warp-routing`/`originRequest`，托管精确域名优先于泛域名，兜底规则沉底）与本地托管隧道。
+   - **导入 Tunnel Token**：Token 写入限权文件用 `--token-file` 读取（不出现在命令行参数里）；纯 Token 模式无 API Token 时如实提示并沿用 Dashboard 已配置的 Public Hostname。
+3. **DNS 自动配置与严格冲突保护**：按最长后缀匹配 Zone 自动创建 `CNAME → <tunnelId>.cfargotunnel.com`（开启橙云代理）；默认**绝不覆盖**同名已有 A/AAAA/其它 CNAME，冲突需用户显式确认；域名改名 A→B 时自动清理不再被引用的旧 CNAME。
+4. **临时快速隧道**：免登录一键启动 `*.trycloudflare.com` 临时公网地址（Cloudflare 匿名服务可能对部分共享出口 IP 返回 `429`，界面有明确提示）。
+5. **进程健康、自愈与安全安装**
+   - 区分「进程存活」与「边缘连接在线」：结合 metrics `/ready`、`cloudflared_tunnel_ha_connections` 与日志连接事件判断真实连接数与 colo。
+   - 看门狗退避重启与熔断保护；`HTTP/2` / `QUIC` / `auto` 协议切换与 IPv4/IPv6 偏好设置。
+   - `cloudflared` 一键安装默认只走 **GitHub 官方 Release**（除非用户显式配置镜像前缀），Windows 上**强制校验 Cloudflare Authenticode 代码签名**通过后才允许执行与落盘。
+
+## 三、快速安装与使用
+
+### A. DSH 插件（npm 包名：`cft-studio-dsh`）
+
+**方式 1：从 npm 安装（推荐）**
+
+在 DSH 的「插件 → 添加插件 / 从 npm 安装」中输入包名：
+
+```text
+cft-studio-dsh
+```
+
+或在本 profile 目录（例如 `~/.dsh/profiles/desktop`）执行：
+
+```bash
+pnpm add cft-studio-dsh
+```
+
+安装并启用 `cft-studio-dsh` 后，左侧导航栏会出现 **CF 穿透** 图标。
+
+**方式 2：从 GitHub Release 或本地源码安装**
+
+- 下载 Release 中的 `cft-studio-dsh-1.0.0.tgz`（或本仓库打包生成的同名 `.tgz`），通过插件管理器安装；
+- 或在「插件 → 添加插件 → 本地目录」选择 `packages/dsh-plugin` 目录。
+
+**首次配置**
+
+1. 若系统未安装 `cloudflared`，点击面板顶部「一键安装 cloudflared」（安装到本软件数据目录，无需管理员权限）。
+2. 打开「**Cloudflare 授权**」标签页，填入 API Token（Account ID 可留空自动识别）→「验证并保存」。所需权限：
+   - 账户（Account）→ **Cloudflare Tunnel → 编辑**
+   - 区域（Zone）→ **DNS → 编辑**
+   - 区域（Zone）→ **区域（Zone）→ 读取**
+3. 回到「**域名端口映射**」，输入公网域名（如 `nas.example.com`）与本地端口（如 `5000`），点击「创建映射并上线」。
+
+**DSH 聊天命令与 Agent 工具**
+
+```text
+/cf-tunnel-studio status
+/cf-tunnel-studio add nas.example.com 5000
+/cf-tunnel-studio list
+/cf-tunnel-studio quick 3000
+```
+
+Agent 工具名为 `cf_tunnel_studio`，支持查询状态、增删/启停映射与隧道；**API Token、Tunnel Token 等密钥不经模型上下文传递**，也不能让模型执行覆盖冲突 DNS、删除远端隧道或安装二进制等高危操作。
+
+### B. Windows 独立软件
+
+1. 从 [GitHub Releases](https://github.com/donttemos/cft-studio-dsh/releases/latest) 下载 `cf-tunnel-studio-standalone-v1.0.0-win-x64.zip`，解压到普通目录（例如 `D:\Tools\cf-tunnel-studio`，避免 `C:\Program Files` 写权限限制）。
+2. 双击 `CfTunnelStudio.exe`（或 `启动CF-Tunnel-Studio.cmd`），右下角出现蓝色云朵托盘图标。
+3. 双击托盘图标或右键「打开管理控制台」即可在浏览器打开管理台（自动附带会话密钥；若手动访问，密钥位于 `%USERPROFILE%\.cf-tunnel-studio\runtime.json` 的 `key` 字段）。
+4. 托盘菜单支持：启动/停止全部隧道、开关开机自动启动、「退出（隧道保持后台运行）」、「退出并停止全部隧道」。
+5. 可选运行 `安装桌面快捷方式.ps1` 在桌面创建快捷方式；也可用内置运行时直接跑 `cf-tunnel.cmd`。
+
+### C. 命令行（CLI）
+
+```bash
+# 查看状态与映射
+cf-tunnel status
+cf-tunnel list
+
+# 添加域名到本地端口映射并自动上线
+cf-tunnel add --domain nas.example.com --port 5000 --tunnel <隧道profileId>
+cf-tunnel add --domain app.example.com --port 3000 --new-tunnel my-tunnel
+cf-tunnel add --domain router.example.com --port 80 --host 192.168.1.1 --scheme http
+
+# 启停与移除
+cf-tunnel start <隧道profileId>
+cf-tunnel stop <隧道profileId>
+cf-tunnel remove --domain app.example.com
+
+# 免登录临时快速隧道
+cf-tunnel quick --port 3000
+```
+
+独立版目录下的 `cf-tunnel.cmd` 已自动使用内置 `runtime\node.exe`，无需系统安装 Node；源码目录也可直接 `node src/cli.mjs`。
+
+## 四、协议与安全注意事项
+
+1. **HTTP(S) 与裸 TCP 类协议区别**：`HTTP`/`HTTPS` 映射可直接通过浏览器访问 `https://域名`；`TCP`/`SSH`/`RDP`/`SMB` ingress 规则会正确下发，但 Cloudflare 公网客户端需配合 `cloudflared access` 或 **Cloudflare WARP** 连接（界面内有对应提示）。
+2. **公网暴露建议加 Cloudflare Access**：NAS、后台管理等敏感服务暴露到公网后，建议在 Cloudflare Zero Trust 配置 **Access** 策略；卡片上的「Access」按钮可查询域名是否已被 Access 覆盖。
+3. **本机管理台与接口安全**：
+   - 独立软件仅监听 `127.0.0.1`，校验 `Host`/`Origin`（防 DNS 重绑定），`HttpOnly; SameSite=Strict` Cookie + 自定义 CSRF 头。
+   - DSH 插件所有管理 HTTP 路由要求登录（`auth: 'required'`）并二次校验 `owner` peer（非 owner 返回 403）。
+4. **密钥存储**：Windows 使用当前用户 **DPAPI** 加密落盘（插件内同时镜像至 `ctx.credentials`），非 Windows 使用 AES-256-GCM + `0600` 权限文件；导出备份与诊断包默认脱敏不含密钥。
+
+## 五、数据目录结构
+
+默认数据目录 `~/.cf-tunnel-studio`：
+
+```text
+~/.cf-tunnel-studio/
+├── state.json                  # 非密钥配置：设置、隧道与映射（原子写入）
+├── secrets/                    # DPAPI / AES-GCM 加密密钥文件（仅限当前用户权限）
+├── tunnels/<profileId>/        # 每个隧道独立隔离目录
+│   ├── config.yml              # 本软件生成的配置（不写入 ~/.cloudflared/config.yml）
+│   ├── credentials.json        # local 模式凭据（限权）
+│   ├── token.txt               # token 模式令牌文件（供 --token-file 使用）
+│   ├── cloudflared.log         # 运行日志（上次日志在 .prev）
+│   ├── backups/                # 最近 5 份配置备份
+│   └── supervisor.pid.json     # PID 与归属核验记录
+├── runtime.json                # 独立软件后端端口/会话密钥（仅限当前用户）
+└── locks/                      # 跨进程文件锁（心跳续期 + 原子破锁）
+```
+
+## 六、开发与构建
+
+环境要求：Node.js ≥ 20.11（推荐 22），Windows 下编译托盘 EXE 使用系统自带 `.NET Framework` 的 `csc.exe`（无需 Visual Studio）。核心运行时**零第三方 npm 依赖**。
+
+```bash
+npm test                      # 68 项单元/集成/回归测试（假 cloudflared + 本地模拟 CF API，绝不触碰真实进程）
+npm run build                 # 同步核心、生成 client.js（原子写入）、编译托盘 EXE、组装独立目录
+npm run verify:ui             # 无头 Edge 真实浏览器 + DSH Host/Client 全链路验证
+npm run verify:tray           # 独立托盘 EXE 端到端验证（单实例、看门狗自愈等）
+npm run package               # 生成 release/ 下 ZIP / tgz / 源码包与 SHA256SUMS.txt
+```
+
+目录结构：
+
+```text
+cft-studio-dsh/
+├── src/                        # 唯一源码事实来源（core / api / server / ui / dsh / cli.mjs）
+├── packages/dsh-plugin/        # 自包含 DSH bundle（npm 包名 cft-studio-dsh）
+├── standalone/TrayHost.cs      # Windows 托盘宿主（C# 5 / .NET Framework 兼容）
+├── scripts/                    # 构建、测试验证、打包脚本
+├── tests/                      # node:test 测试与隔离测试辅助
+├── docs/                       # 架构说明、验证报告与 README 截图
+└── LICENSE
+```
+
+更详细的架构与验证记录见 [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) 与 [docs/VERIFICATION.md](./docs/VERIFICATION.md)。
+
+## License
+
+[MIT](./LICENSE)

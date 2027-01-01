@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "CF Tunnel Studio",
+    "description": "Expose local TCP ports (including LAN devices) to public domains through Cloudflare Tunnel (npm package: cft-studio-dsh). Create or adopt tunnels, import Tunnel Tokens, auto-provision DNS CNAME and local/remote ingress with conflict protection, switch HTTP/2 or QUIC, auto-heal processes, or launch temporary quick tunnels. Open it from the sidebar CF Tunnel icon, Settings → CF Tunnel Studio or the bundle detail page, and run commands with /cf-tunnel-studio status etc. Includes quick navigation to the companion DSH Tunnel Console plugin (dsh-tunnel-console). Credentials are stored encrypted on this machine."
+  }
+}
