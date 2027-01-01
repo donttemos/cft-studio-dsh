@@ -1154,6 +1154,8 @@ var StudioSharedView = (function () {
     const showTok = Boolean(s.showTokens['api']);
 
     return h('div', null,
+      renderCloudflareLoginCard(h, vm),
+
       h('div', { className: 'cfts-card' },
         h('div', { className: 'cfts-between' },
           h('div', { className: 'cfts-card-title', style: { margin: 0 } }, L('Cloudflare API Token 状态', 'API Token status')),
@@ -1210,6 +1212,47 @@ var StudioSharedView = (function () {
   }
 
   // ---------------- Settings tab ----------------
+  function renderCloudflareLoginCard(h, vm) {
+    const { L, s, u } = vm
+    const st = s.cfLogin
+    const running = Boolean(st && !st.done)
+    return h('div', { className: 'cfts-card cfts-card-accent', 'data-cf-web-login': '1' },
+      h('div', { className: 'cfts-between' },
+        h('div', { className: 'cfts-card-title', style: { margin: 0 } }, L('网页一键登录 Cloudflare（免 API Token）', 'One-click Cloudflare Web Login (no API Token)')),
+        st && st.done && !st.error
+          ? K.dotBadge(h, 'ok', L('已获取本地证书', 'Certificate ready'))
+          : running ? K.dotBadge(h, 'warn', L('等待网页授权…', 'Waiting for browser…')) : null,
+      ),
+      h('p', { className: 'cfts-card-desc cfts-mt8' },
+        L('点击后自动打开 Cloudflare 官方登录网页 → 你在网页里登录并勾选授权域名 → 软件自动把签发的 cert.pem 下载到本软件隔离目录（绝不覆盖你原有的 ~/.cloudflared/cert.pem）。完成后即可直接用本地证书一键建隧道与自动配 DNS。',
+          'Opens Cloudflare official login page -> sign in and pick your zone -> cert.pem downloads into this app\'s isolated folder (your own ~/.cloudflared/cert.pem is never overwritten). Then create tunnels & DNS with local cert directly.')),
+      (!st || (st.done && st.error)) ? h('div', { className: 'cfts-row cfts-mt12' },
+        K.btn(h, { kind: 'primary', disabled: Boolean(vm.busy), onClick: () => vm.actions.startWebLogin() }, st?.error ? L('重试网页登录', 'Retry web login') : L('一键打开网页登录 Cloudflare', 'Open Cloudflare web login')),
+        h('span', { className: 'cfts-hint' }, L('或者继续使用下方 API Token / 导入 Tunnel Token', 'Or use API Token / Tunnel Token below')),
+      ) : null,
+      st && st.error ? h('div', { className: 'cfts-alert cfts-alert-warn cfts-mt12' }, st.error) : null,
+      running ? h('div', { className: 'cfts-mt12' },
+        h('div', { className: 'cfts-alert cfts-alert-info' }, st.message || L('正在启动登录流程…', 'Starting login…')),
+        h('div', { className: 'cfts-row cfts-mt8' },
+          st.loginUrl ? K.btn(h, { kind: 'primary', size: 'sm', onClick: () => vm.actions.openLoginUrl() }, L('打开登录链接（未自动弹出时点我）', 'Open login link')) : null,
+          K.btn(h, { size: 'sm', kind: 'danger', onClick: () => vm.actions.cancelWebLogin() }, L('取消登录', 'Cancel login')),
+        ),
+        st.loginUrl ? h('div', { className: 'cfts-hint cfts-mono cfts-mt8', style: { wordBreak: 'break-all' } }, st.loginUrl) : null,
+      ) : null,
+      st && st.done && !st.error ? h('div', { className: 'cfts-mt12' },
+        h('div', { className: 'cfts-alert cfts-alert-ok' }, st.message),
+        s.localDetect?.certPem?.path ? h('div', { className: 'cfts-hint cfts-mono cfts-mt8' }, s.localDetect.certPem.path) : null,
+        h('div', { className: 'cfts-row cfts-mt8' },
+          K.btn(h, { kind: 'primary', size: 'sm', onClick: () => {
+            u.tab('settings')
+            setNotice({ kind: 'ok', title: L('本地证书已就绪', 'Local cert ready'), text: L('请在下方「用本地 cert.pem 一键新建隧道」中填入公网域名与本地端口后点击创建。', 'Fill domain & port in the local cert tunnel card below.') })
+          } }, L('去用本地证书一键建隧道并配域名', 'Go create tunnel with local cert')),
+          K.btn(h, { size: 'sm', disabled: Boolean(vm.busy), onClick: () => vm.actions.startWebLogin() }, L('重新登录（换账号/授权域名）', 'Re-login')),
+        ),
+      ) : null,
+    )
+  }
+
   // ---------------- Local auto-detect & existing credentials & external Agent integration ----------------
   function renderLocalDetectCard(h, vm) {
     const { L, s, u } = vm
@@ -1219,7 +1262,10 @@ var StudioSharedView = (function () {
     return h('div', { className: 'cfts-card', 'data-local-detect': '1' },
       h('div', { className: 'cfts-between' },
         h('div', { className: 'cfts-card-title', style: { margin: 0 } }, L('本地自动检测与已有凭证', 'Local auto-detection & existing credentials')),
-        K.btn(h, { size: 'sm', kind: d ? 'outline' : 'primary', disabled: Boolean(vm.busy), onClick: () => vm.actions.runLocalDetect() }, d ? L('重新检测', 'Re-scan') : L('立即检测本机凭证', 'Scan local credentials')),
+        h('div', { className: 'cfts-row' },
+          (!d || !d.capabilities?.canCreateViaCertPem) ? K.btn(h, { size: 'sm', kind: 'primary', disabled: Boolean(vm.busy), onClick: () => { u.tab('auth'); vm.actions.startWebLogin() } }, L('网页一键登录 CF', 'Web login CF')) : null,
+          K.btn(h, { size: 'sm', kind: d ? 'outline' : 'primary', disabled: Boolean(vm.busy), onClick: () => vm.actions.runLocalDetect() }, d ? L('重新检测', 'Re-scan') : L('立即检测本机凭证', 'Scan local credentials')),
+        ),
       ),
       h('p', { className: 'cfts-hint cfts-mt8' },
         L('只读检测本机 cloudflared、~/.cloudflared/cert.pem（cloudflared login 证书）、本地已有隧道凭据 JSON 与 config.yml 规则及环境变量 Token 是否存在；绝不修改原文件，绝不回显密钥明文。', 'Read-only scan of local cloudflared, cert.pem, existing tunnel credential files and env token presence. Never modifies original files or exposes secret values.')),
@@ -1448,6 +1494,7 @@ var StudioSharedView = (function () {
     const [localDetect, setLocalDetect] = R.useState(null)
     const [agentInfo, setAgentInfo] = R.useState(null)
     const [certDraft, setCertDraft] = R.useState({ name: '', domain: '', port: '' })
+    const [cfLogin, setCfLogin] = R.useState(null)
     const refreshLock = R.useRef(false)
     const busyRef = R.useRef(false)
 
@@ -1520,6 +1567,35 @@ var StudioSharedView = (function () {
     }, [trackingJob])
 
     R.useEffect(() => {
+      const activeJobId = cfLogin && !cfLogin.done ? cfLogin.jobId : ''
+      if (!activeJobId) return undefined
+      let stopped = false
+      const tick = async () => {
+        try {
+          const res = await api('getJob', { jobId: activeJobId })
+          if (stopped || !res || !res.job) return
+          const j = res.job
+          setCfLogin(prev => prev && prev.jobId === activeJobId
+            ? { ...prev, loginUrl: j.loginUrl || prev.loginUrl || '', message: j.message || prev.message, done: Boolean(j.done), error: j.error || '' }
+            : prev)
+          if (j.done) {
+            await refresh(false, true)
+            try { const d = await api('detectLocalEnvironment', {}); if (!stopped) setLocalDetect(d) } catch {}
+            if (!stopped) {
+              setNotice(j.error
+                ? { kind: 'error', title: L('Cloudflare 网页登录未完成', 'Cloudflare web login did not complete'), lines: String(j.error).split('\n').filter(Boolean) }
+                : { kind: 'ok', title: L('Cloudflare 网页登录成功', 'Cloudflare web login succeeded'), text: j.message })
+            }
+          }
+        } catch {}
+      }
+      void tick()
+      const timer = setInterval(tick, 1000)
+      return () => { stopped = true; clearInterval(timer) }
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [cfLogin ? cfLogin.jobId : '', cfLogin ? cfLogin.done : false])
+
+    R.useEffect(() => {
       if (tab !== 'settings' && tab !== 'auth') return
       if (!localDetect) void api('detectLocalEnvironment', {}).then(setLocalDetect).catch(() => {})
       // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1569,6 +1645,7 @@ var StudioSharedView = (function () {
 
     const busyLabelMap = {
       installBinary: L('正在下载安装 cloudflared…', 'Installing cloudflared…'),
+      cfWebLogin: L('正在启动 Cloudflare 网页登录…', 'Starting Cloudflare web login…'),
       saveMapping: L('正在保存并同步端口映射…', 'Saving & syncing mapping…'),
       createTunnel: L('正在创建/导入隧道…', 'Creating/importing tunnel…'),
       applyTunnel: L('正在同步 Cloudflare ingress 与 DNS…', 'Syncing Cloudflare ingress & DNS…'),
@@ -2127,6 +2204,43 @@ var StudioSharedView = (function () {
         })
       },
 
+      startWebLogin: () => {
+        void run('cfWebLogin', async () => {
+          setCfLogin(null)
+          const r = await api('startCloudflareLogin', { autoOpenBrowser: true })
+          const j = r.job || {}
+          setCfLogin({
+            jobId: r.jobId,
+            loginUrl: r.loginUrl || j.loginUrl || '',
+            message: j.message || L('正在启动登录…', 'Starting…'),
+            done: Boolean(j.done),
+            error: j.error || '',
+          })
+          if (j.done && j.error) throw new Error(j.error)
+          setNotice({
+            kind: 'ok',
+            title: L('已自动打开 Cloudflare 官方登录网页', 'Cloudflare login page opened'),
+            text: L('请在浏览器中登录并点击目标域名旁的「Authorize（授权）」；完成后本页面自动下载证书并提示成功。若浏览器未弹出，请点击卡片中的「打开登录链接」。', 'Finish authorization in your browser; this page updates automatically.'),
+          })
+          return r
+        })
+      },
+
+      cancelWebLogin: () => {
+        const jobId = cfLogin && cfLogin.jobId
+        if (!jobId) return
+        void api('cancelCloudflareLogin', { jobId }).then(() => {
+          setCfLogin(prev => prev && prev.jobId === jobId ? { ...prev, done: true, error: '', message: L('已取消本次网页登录', 'Web login cancelled') } : prev)
+          setNotice({ kind: 'warn', title: L('已取消网页登录', 'Web login cancelled'), text: L('未下载证书、未修改任何本机已有文件。', 'Nothing was downloaded or modified.') })
+        }).catch(e => {
+          setNotice({ kind: 'error', title: L('取消失败', 'Cancel failed'), lines: [K.errText(e)] })
+        })
+      },
+
+      openLoginUrl: () => {
+        if (cfLogin && cfLogin.loginUrl) props.openExternal(cfLogin.loginUrl)
+      },
+
       runLocalDetect: () => {
         void run('localDetect', async () => {
           const d = await api('detectLocalEnvironment', {})
@@ -2187,7 +2301,7 @@ var StudioSharedView = (function () {
       wizard, showWizardAdv, mappingDraft, tunnelDraft, profileEditor, authForm,
       quickForm, confirmState, portsPanel, cfTunnels, detailBox, settingsDraft,
       autostart, importText, trackingJob, jobProgress, showTokens, probeResults,
-      localDetect, agentInfo, certDraft,
+      localDetect, agentInfo, certDraft, cfLogin,
     }
     const u = {
       tab: setTab, lang: setLang, theme: setTheme, data: setData, loading: setLoading,
@@ -2198,7 +2312,7 @@ var StudioSharedView = (function () {
       cfTunnels: setCfTunnels, detailBox: setDetailBox, settingsDraft: setSettingsDraft,
       autostart: setAutostart, importText: setImportText, trackingJob: setTrackingJob,
       jobProgress: setJobProgress, showTokens: setShowTokens, probeResults: setProbeResults,
-      localDetect: setLocalDetect, agentInfo: setAgentInfo, certDraft: setCertDraft,
+      localDetect: setLocalDetect, agentInfo: setAgentInfo, certDraft: setCertDraft, cfLogin: setCfLogin,
     }
     const busyLabel = busy ? (busyLabelMap[busy] || L('正在处理…', 'Working…')) : ''
     const vm = { h, L, props, api, s, u, busy, busyLabel, data, actions }

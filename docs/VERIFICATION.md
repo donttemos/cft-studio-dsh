@@ -4,7 +4,7 @@
 
 ## 最终结论
 
-- 单元 + 集成 + 评审回归测试：**68 / 68 全部通过（exit code 0，约 31 秒干净退出）**。
+- 单元 + 集成 + 评审回归测试（含本地凭证、MCP stdio 与网页登录专项）：**81 / 81 全部通过（exit code 0，约 34 秒干净退出）**。
 - 真实无头 Edge 浏览器 + DSH Host/Client 全链路验证：**独立软件 16 项 + 插件 Host/Client 21 项全部通过，0 未捕获 JS 异常**（`UI_BROWSER_VERIFICATION=PASS`）。
 - 独立托盘宿主 EXE 真实端到端测试：**16 / 16 断言通过（`TRAY_VERIFICATION=PASS`）**。
 - 真实 Cloudflare 命名隧道 + 域名映射公网 E2E：**PASS**（公网 HTTPS 成功返回本地源站内容）。
@@ -78,6 +78,15 @@
 - **本地凭证模式**：`createTunnel` 支持 `source: 'cert' / 'auto'`（`cloudflared tunnel --origincert ... create --credentials-file <隔离目录>/credentials.json -o json`）；无 API Token 时 `applyTunnelProfile` 自动回退 `route dns` 用 `cert.pem` 配 CNAME（默认绝不传 `--overwrite-dns`）。`importLocalCredential` 仅允许 `~/.cloudflared` 直接子目录下 UUID 命名 `.json` 文件（拦截带分隔符的越界路径与任意 `.json` 文件），默认 `apply=false, start=false`，幂等，兼容 UTF-8 BOM。
 - **MCP / CLI / DSH 工具接入**：新增标准 MCP stdio 服务 `src/mcp-server.mjs`（JSON-RPC 2.0 按行分隔，stdout 纯协议帧；16 个零密钥工具），随包打包进插件根目录与独立软件 `app/src/mcp-server.mjs`；新增 CLI `detect` / `import-local` / `agent-info` 与 `add` 自动选/建隧道、`--json` 错误 JSON 输出；DSH 工具新增 `detect_local` / `import_local`。
 - **验证结果**：`npm test` 扩展为 **75 / 75 全部通过**（新增 `tests/local-detect-mcp.test.mjs` 7 组测试，含真实 MCP stdio 子进程通信与干净退出、CLI 子进程 `--json` 解析、DNS 冲突负向测试）；`verify-ui.mjs` 全链路新增 DSH `detect_local`/`import_local` 与界面「本地自动检测」「Agent/CLI 一键接入」卡片断言，`UI_BROWSER_VERIFICATION=PASS`、0 未捕获异常；`verify-tray.mjs` 托盘 EXE 回归通过。
+
+## 附：网页一键登录 Cloudflare（cloudflared tunnel login）验证（2027-01-01 追加）
+
+按用户新增需求实现「网页一键登录 CF」（官方 `cloudflared tunnel login` 流程，无需 API Token）：
+- **隔离落盘**：证书写入 `<dataDir>/cloudflare-login/cert.pem`，采用三重隔离（`--origincert` 参数 + `TUNNEL_ORIGIN_CERT` 环境变量 + 子进程 `USERPROFILE`/`HOME` 指向隔离 home），用户的 `~/.cloudflared/cert.pem` 绝不被覆盖。测试用 `FAKE_IGNORE_ORIGINCERT=1` 模拟忽略 flag 的工具行为，验证仅靠 home 重定向也完整隔离（预置用户证书哨兵字节级未变）。
+- **登录链接解析与白名单**：自动剥离 ANSI 颜色码后从 stdout/stderr 流式解析登录 URL，且严格仅接受 `https://dash.cloudflare.com/` 域名（负向测试伪造 `evil.example.com` URL 被拒绝提取、不触发打开）。
+- **生命周期安全**：`startJob` 支持 `loginUrl` 透传与自定义完成消息；取消接口只 kill 该任务自身子进程并标记取消；5 分钟超时自动结束；失败自动恢复此前已签发的有效证书备份；`engine.dispose` 清理所有未完成登录子进程。
+- **界面与接口**：「Cloudflare 授权」顶部新增登录卡片（自动打开默认浏览器 + 可手动「打开登录链接」+「取消登录」+ 每秒轮询状态 + 完成后自动刷新本地检测与引导建隧道）；「本地自动检测」卡片在缺少证书时提供「网页一键登录 CF」直达按钮；新增 `dispatch` 动作 `startCloudflareLogin`/`cancelCloudflareLogin`、CLI `login-web [--no-open] [--json]`、MCP 第 17 个工具 `cf_web_login`、DSH Agent 工具 `cf_web_login`。
+- **验证结果**：`tests/cf-web-login.test.mjs` 6 组全部通过；全量 `npm test` **81 / 81 通过**；`verify-ui.mjs` 增加网页登录卡片渲染断言并 `UI_BROWSER_VERIFICATION=PASS`（浏览器测试中不点击真实登录以避免弹出浏览器打扰用户）。
 
 ## 附：截图文件（已随发行包收录于 release/screenshots/）
 - `standalone-mappings-light.png`：独立软件浅色主题「域名端口映射」主界面

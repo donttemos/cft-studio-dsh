@@ -43,6 +43,7 @@ function usage() {
   start <隧道profileId> | stop <隧道profileId> | restart <隧道profileId>
   start-all | stop-all
   quick --port 3000 [--host 127.0.0.1] [--scheme http] [--stop <quickId>]
+  login-web [--no-open] [--json]                   网页一键登录 Cloudflare（自动打开官方授权网页签发本地 cert.pem，无需 API Token）
   login --token <Cloudflare_API_Token> [--account-id <ID>]  验证并保存 API Token
   logout                                           清除已存 API Token
   install-cloudflared [--force]                    下载/安装 cloudflared 到数据目录
@@ -206,6 +207,36 @@ async function main() {
           if (!flags.json && result.status?.publicUrl) {
             result = `快速隧道已启动：${result.status.publicUrl}\n转发目标：${result.status.targetUrl}\n${result.warning || ''}\n停止命令：cf-tunnel quick --stop ${result.status.id}\n`
           }
+        }
+        break
+      }
+      case 'login-web': {
+        const start = await engine.startCloudflareLogin({ autoOpenBrowser: !flags['no-open'] })
+        const jobId = start.jobId
+        const startedAt = Date.now()
+        const maxMs = 10 * 60 * 1000
+        let lastJob = null
+        let lastMsg = ''
+        while (Date.now() - startedAt < maxMs) {
+          const g = engine.getJob({ jobId })
+          const j = g.job
+          if (!j) throw new Error('登录任务状态丢失')
+          lastJob = j
+          if (j.message !== lastMsg && !flags.json) {
+            process.stderr.write(`${j.message}\n`)
+            if (j.loginUrl) process.stderr.write(`登录链接：${j.loginUrl}\n`)
+            lastMsg = j.message
+          }
+          if (j.done) {
+            if (j.error) throw new Error(j.error)
+            result = { ok: true, message: j.message, loginUrl: j.loginUrl || start.loginUrl, result: j.result, nextStep: '现在可直接运行：cf-tunnel add --domain <你的域名> --port <本地端口>（自动使用本地证书建隧道）' }
+            break
+          }
+          await new Promise(r => setTimeout(r, 1000))
+        }
+        if (!result) {
+          try { await engine.cancelCloudflareLogin({ jobId }) } catch {}
+          throw new Error(`网页登录超时：${lastJob?.message || '等待超时'}`)
         }
         break
       }

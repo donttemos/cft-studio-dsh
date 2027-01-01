@@ -65,6 +65,16 @@ export function getMcpToolDefinitions() {
       action: 'create_tunnel',
     },
     {
+      name: 'cf_web_login',
+      description: '通过 Cloudflare 官方网页登录签发本地 cert.pem 证书（无需 API Token）。action=start 启动后台登录并返回登录链接 loginUrl（autoOpen=true 时自动在系统默认浏览器打开），把链接发给用户完成浏览器授权后，用 action=status 传 jobId 轮询进度直至 done=true。action=cancel 取消登录。',
+      inputSchema: obj({
+        action: { type: 'string', enum: ['start', 'status', 'cancel'], description: 'start 启动 / status 查询 / cancel 取消' },
+        jobId: { type: 'string', description: 'status 或 cancel 时传入的任务 ID' },
+        autoOpen: { type: 'boolean', description: 'start 时是否自动打开系统默认浏览器（默认 true；若由 Agent 把链接转给用户可设为 false）' },
+      }),
+      action: 'cf_web_login',
+    },
+    {
       name: 'import_local',
       description: '导入本机 ~/.cloudflared/<TunnelID>.json 已有隧道凭据到本软件隔离目录（只复制不删除原文件，绝不返回 TunnelSecret 明文），可选一并导入本机 config.yml 中该隧道的映射规则。仅限 ~/.cloudflared 目录下的凭据文件。',
       inputSchema: obj({
@@ -137,6 +147,7 @@ export function buildAgentIntegrationBundle({ dataDir }) {
     cli: {
       runtimeJsonPath,
       examples: [
+        'cf-tunnel login-web --json',
         'cf-tunnel detect --json',
         'cf-tunnel import-local --file <TunnelID>.json --json',
         'cf-tunnel add --domain app.example.com --port 8080 --json',

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
+import { spawn } from 'node:child_process'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -48,6 +49,7 @@ import {
   readJsonFileSync,
   scrubSecrets,
   sha256Hex,
+  sleep,
   withFileLock,
   writeFileAtomicSync,
   writeJsonAtomicSync,
@@ -57,6 +59,7 @@ import {
   discoverLocalPorts as sysDiscoverPorts,
   getAutostartStatus,
   isPortListening,
+  openInBrowser,
   secureFilePermissions,
   setAutostart as sysSetAutostart,
 } from './system.js'
@@ -115,6 +118,7 @@ export class TunnelEngine {
     })
 
     this.jobs = new Map()
+    this._loginChildren = new Set()
     this.opLocks = new Map() // per-key in-process async serialization
     this.zonesCache = { at: 0, accountId: '', list: [] }
     this.binaryCache = { at: 0, key: '', info: null }
@@ -168,6 +172,10 @@ export class TunnelEngine {
   async dispose({ keepTunnels = true } = {}) {
     clearTimeout(this.autoStartTimer)
     this.supervisor.stopWatchdog()
+    for (const child of this._loginChildren) {
+      try { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL') } catch {}
+    }
+    this._loginChildren.clear()
     if (!keepTunnels) {
       await this.stopAll().catch(() => {})
     }
@@ -435,6 +443,7 @@ export class TunnelEngine {
     const explicit = String(override || profile?.originCertPath || '').trim()
     const candidates = [
       explicit,
+      this.managedLoginCertPath(),
       process.env.TUNNEL_ORIGIN_CERT || '',
       join(this._cloudflaredDir(), 'cert.pem'),
     ].filter(Boolean)
@@ -455,7 +464,10 @@ export class TunnelEngine {
     const localScan = scanLocalCloudflared(dir, { ourTunnels: state.tunnels })
     const auth = await this.getAuthSummary()
     const bin = this.getBinaryInfo()
-    const certUsable = Boolean(localScan.certPem.found && !localScan.certPem.expired)
+    const managedCert = this.managedLoginCertPath()
+    const certInfo = inspectOriginCert(dir, fs.existsSync(managedCert) ? managedCert : '')
+    localScan.certPem = certInfo
+    const certUsable = Boolean(certInfo.found && !certInfo.expired)
     const canCreateViaCert = certUsable && Boolean(bin.found)
     let ports = []
     try { ports = (await this.discoverPorts()).ports.slice(0, 40) } catch {}
@@ -490,9 +502,217 @@ export class TunnelEngine {
         canImportLocalCredential: localScan.credentialFiles.some(c => !c.alreadyImported),
         hasUnimportedCredentials: localScan.credentialFiles.some(c => !c.alreadyImported),
       },
+      originCertPath: process.env.TUNNEL_ORIGIN_CERT || '',
+      managedLoginCertPath: this.managedLoginCertPath(),
+      hasManagedLoginCert: fs.existsSync(managedCert),
       preferredNewTunnelSource: preferredSource,
       hint,
     }
+  }
+
+  managedLoginCertPath() {
+    return join(this.dataDir, 'cloudflare-login', 'cert.pem')
+  }
+
+  extractCfLoginUrl(text) {
+    const clean = String(text || '').replace(/\u001b\[[0-9;]*[a-zA-Z]/g, '')
+    const m = /https:\/\/dash\.cloudflare\.com\/[a-zA-Z0-9?&=._/%~:+@,-]+/i.exec(clean)
+    if (!m) return ''
+    try {
+      const u = new URL(m[0])
+      if (u.protocol === 'https:' && u.hostname === 'dash.cloudflare.com') return u.toString()
+    } catch {}
+    return ''
+  }
+
+  /**
+   * One-click browser login to Cloudflare (`cloudflared tunnel login`).
+   * Triple isolation so the user's own ~/.cloudflared/cert.pem is NEVER overwritten:
+   *  1. tunnel flag --origincert <dataDir>/cloudflare-login/cert.pem
+   *  2. child env TUNNEL_ORIGIN_CERT -> same path
+   *  3. child env USERPROFILE / HOME -> isolated directory
+   */
+  async startCloudflareLogin(params = {}) {
+    for (const j of this.jobs.values()) {
+      if (j.type === 'cf-web-login' && !j.done) {
+        const active = this.getJob({ jobId: j.id }).job
+        return { jobId: j.id, job: active, loginUrl: active.loginUrl || '', reused: true }
+      }
+    }
+    const bin = this.getBinaryInfo()
+    if (!bin.found) throw new Error('未找到可用的 cloudflared 可执行文件，请先点击「一键安装 cloudflared」。')
+
+    const loginDir = join(this.dataDir, 'cloudflare-login')
+    const isolatedHome = join(loginDir, 'home')
+    fs.mkdirSync(join(isolatedHome, '.cloudflared'), { recursive: true })
+    fs.mkdirSync(loginDir, { recursive: true })
+    const targetCert = this.managedLoginCertPath()
+    const prevCert = `${targetCert}.prev`
+    try { if (fs.existsSync(prevCert)) fs.rmSync(prevCert, { force: true }) } catch {}
+    if (fs.existsSync(targetCert)) {
+      try { fs.renameSync(targetCert, prevCert) } catch {}
+    }
+
+    const autoOpen = params.autoOpenBrowser !== false
+    const timeoutMs = Math.min(Math.max(Number(params.timeoutMs) || 300_000, 30_000), 900_000)
+    const restorePrevCert = () => {
+      try {
+        if (fs.existsSync(prevCert) && !fs.existsSync(targetCert)) fs.renameSync(prevCert, targetCert)
+      } catch {}
+    }
+
+    const { jobId, job } = this.startJob('cf-web-login', 'Cloudflare 网页一键登录', (progress, jobRef) => {
+      jobRef.loginUrl = ''
+      jobRef._userCancelled = false
+      return new Promise((resolve, reject) => {
+        let child = null
+        let outputTail = ''
+        let settled = false
+        let opened = false
+        let timedOut = false
+
+        const killChild = () => {
+          try {
+            if (child && child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+          } catch {}
+        }
+
+        const timer = setTimeout(() => {
+          if (settled) return
+          timedOut = true
+          killChild()
+        }, timeoutMs)
+
+        const finishReject = msg => {
+          if (settled) return
+          settled = true
+          clearTimeout(timer)
+          if (child) this._loginChildren.delete(child)
+          restorePrevCert()
+          reject(new Error(scrubSecrets(String(msg)).slice(0, 1200)))
+        }
+
+        try {
+          child = spawn(bin.path, ['tunnel', '--origincert', targetCert, '--no-autoupdate', 'login'], {
+            env: {
+              ...process.env,
+              TUNNEL_ORIGIN_CERT: targetCert,
+              USERPROFILE: isolatedHome,
+              HOME: isolatedHome,
+            },
+            cwd: loginDir,
+            windowsHide: true,
+            stdio: ['ignore', 'pipe', 'pipe'],
+          })
+        } catch (err) {
+          finishReject(`启动 cloudflared tunnel login 失败：${err.message}`)
+          return
+        }
+
+        jobRef._child = child
+        this._loginChildren.add(child)
+
+        const onData = chunk => {
+          if (settled) return
+          outputTail = (outputTail + String(chunk || '')).slice(-64000)
+          if (!jobRef.loginUrl) {
+            const url = this.extractCfLoginUrl(outputTail)
+            if (url) {
+              jobRef.loginUrl = url
+              progress({ percent: 20, step: 'waiting-browser', loginUrl: url, message: '登录链接已生成，请在浏览器中登录并选择授权域名…' })
+              if (autoOpen && !opened) {
+                opened = true
+                void openInBrowser(url)
+              }
+            }
+          }
+        }
+        child.stdout?.on('data', onData)
+        child.stderr?.on('data', onData)
+
+        child.on('error', error => {
+          if (jobRef._userCancelled) return
+          finishReject(`cloudflared 进程异常：${error?.message || error}`)
+        })
+
+        child.on('exit', async code => {
+          if (jobRef._userCancelled) {
+            if (!settled) {
+              settled = true
+              clearTimeout(timer)
+              this._loginChildren.delete(child)
+              restorePrevCert()
+              resolve({ cancelled: true })
+            }
+            return
+          }
+          if (settled) return
+          settled = true
+          clearTimeout(timer)
+          this._loginChildren.delete(child)
+
+          let certPath = fs.existsSync(targetCert) ? targetCert : join(isolatedHome, '.cloudflared', 'cert.pem')
+          if (!fs.existsSync(certPath) && fs.existsSync(targetCert)) certPath = targetCert
+          if (code === 0 && fs.existsSync(certPath)) {
+            try {
+              // Validate PEM certificate block presence without logging private key content.
+              const text = fs.readFileSync(certPath, 'utf8')
+              if (!text.includes('-----BEGIN CERTIFICATE-----') || text.length < 200) {
+                throw new Error('下载的文件不是有效的 X509 证书')
+              }
+              if (certPath !== targetCert) fs.copyFileSync(certPath, targetCert)
+              await secureFilePermissions(targetCert)
+              try { if (fs.existsSync(prevCert)) fs.rmSync(prevCert, { force: true }) } catch {}
+              progress({ percent: 100, step: 'done', message: '已完成网页登录' })
+              resolve({
+                certPath: targetCert,
+                loginUrl: jobRef.loginUrl || '',
+                message: '已通过网页登录 Cloudflare 并签发本地证书（cert.pem，已保存在本软件隔离目录）。现在可直接用本地证书一键建隧道并配 DNS，无需 API Token！',
+              })
+              return
+            } catch (error) {
+              restorePrevCert()
+              reject(new Error(`证书校验失败：${scrubSecrets(error.message)}`))
+              return
+            }
+          }
+
+          if (timedOut) {
+            restorePrevCert()
+            reject(new Error('网页登录超时（长时间未在浏览器完成授权），已自动结束本次登录进程，可点击重试'))
+            return
+          }
+          restorePrevCert()
+          const cleanTail = outputTail.replace(/\u001b\[[0-9;]*[a-zA-Z]/g, '').trim().slice(-600)
+          reject(new Error(`网页登录未完成（cloudflared 退出码 ${code}）。${cleanTail || '请确认网络可访问 dash.cloudflare.com，或改用 API Token。'}`))
+        })
+      })
+    })
+
+    // Wait briefly (up to 5s) for login URL to be emitted so UI can show it immediately.
+    const deadline = Date.now() + 5000
+    while (Date.now() < deadline) {
+      const fresh = this.jobs.get(jobId)
+      if (!fresh || fresh.done || fresh.loginUrl) break
+      await sleep(80)
+    }
+    return { jobId, job: this.getJob({ jobId }).job, loginUrl: this.jobs.get(jobId)?.loginUrl || '', reused: false }
+  }
+
+  cancelCloudflareLogin(params = {}) {
+    const jobId = String(params.jobId || params.id || '').trim()
+    const job = this.jobs.get(jobId)
+    if (!job || job.type !== 'cf-web-login') throw new Error('未找到对应的网页登录任务')
+    if (job.done) return { cancelled: false, alreadyFinished: true, job: this.getJob({ jobId }).job }
+    job._userCancelled = true
+    job.done = true
+    job.percent = 0
+    job.error = ''
+    job.message = '已取消网页登录'
+    job.finishedAt = nowIso()
+    try { job._child?.kill('SIGKILL') } catch {}
+    this._loginChildren.delete(job._child)
+    return { cancelled: true, job: this.getJob({ jobId }).job }
   }
 
   async _createLocalCertTunnel(params = {}) {
@@ -503,7 +723,7 @@ export class TunnelEngine {
     const autoStart = params.autoStart !== undefined ? Boolean(params.autoStart) : true
     const autoRestart = params.autoRestart !== undefined ? Boolean(params.autoRestart) : settings.autoRestart !== false
 
-    const certInfo = inspectOriginCert(this._cloudflaredDir(), params.originCertPath || '')
+    const certInfo = inspectOriginCert(this._cloudflaredDir(), params.originCertPath || (fs.existsSync(this.managedLoginCertPath()) ? this.managedLoginCertPath() : ''))
     if (!certInfo.found) throw new Error('未找到本地 cert.pem 证书。请先运行 cloudflared tunnel login 完成本地登录，或在「Cloudflare 授权」配置 API Token。')
     if (certInfo.expired) throw new Error(`本地 cert.pem 证书已于 ${certInfo.validTo} 过期，请重新运行 cloudflared tunnel login，或改用 API Token。`)
     const bin = this.getBinaryInfo()
@@ -2109,7 +2329,7 @@ export class TunnelEngine {
 
   // ---------- Background jobs & cloudflared install ----------
   startJob(type, label, worker) {
-    const job = { id: makeId('job'), type, label, step: '', percent: 0, message: '准备中…', done: false, error: '', result: null, startedAt: nowIso(), finishedAt: '' }
+    const job = { id: makeId('job'), type, label, step: '', percent: 0, message: '准备中…', done: false, error: '', result: null, startedAt: nowIso(), finishedAt: '', loginUrl: '' }
     this.jobs.set(job.id, job)
     // Prune old completed jobs
     const completed = [...this.jobs.values()].filter(j => j.done).sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1))
@@ -2120,15 +2340,20 @@ export class TunnelEngine {
         if (progress?.percent !== undefined) job.percent = Math.max(0, Math.min(100, Number(progress.percent) || 0))
         if (progress?.step !== undefined) job.step = String(progress.step)
         if (progress?.message !== undefined) job.message = String(progress.message).slice(0, 300)
-      }))
+        if (progress?.loginUrl !== undefined) job.loginUrl = String(progress.loginUrl)
+      }, job))
       .then(result => {
+        if (job._userCancelled) return
         job.done = true
         job.percent = 100
         job.finishedAt = nowIso()
-        job.result = result && typeof result === 'object' ? { found: result.found, version: result.version, path: result.path } : result ?? true
-        job.message = result?.version ? `cloudflared ${result.version} 已就绪` : '完成'
+        job.result = result && typeof result === 'object'
+          ? Object.fromEntries(Object.entries({ found: result.found, version: result.version, path: result.path, certPath: result.certPath, loginUrl: result.loginUrl }).filter(([, v]) => v !== undefined))
+          : result ?? true
+        job.message = result?.message ? String(result.message).slice(0, 400) : (result?.version ? `cloudflared ${result.version} 已就绪` : '完成')
       })
       .catch(error => {
+        if (job._userCancelled) return
         job.done = true
         job.error = scrubSecrets(error?.message || String(error))
         job.message = job.error
@@ -2151,7 +2376,7 @@ export class TunnelEngine {
     if (!id) throw new ValidationError('缺少 jobId')
     const job = this.jobs.get(id)
     if (!job) return { found: false, job: null }
-    return { found: true, job: { id: job.id, type: job.type, label: job.label, step: job.step, percent: job.percent, message: job.message, done: job.done, error: job.error, result: job.result, startedAt: job.startedAt, finishedAt: job.finishedAt } }
+    return { found: true, job: { id: job.id, type: job.type, label: job.label, step: job.step, percent: job.percent, message: job.message, done: job.done, error: job.error, result: job.result, loginUrl: job.loginUrl || '', startedAt: job.startedAt, finishedAt: job.finishedAt } }
   }
 
   // ---------- Autostart ----------

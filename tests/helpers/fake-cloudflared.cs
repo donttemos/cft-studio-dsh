@@ -26,6 +26,38 @@ public class FakeCloudflared {
             if (cmdLog != "" && (Array.IndexOf(args, "create") >= 0 || (Array.IndexOf(args, "route") >= 0 && Array.IndexOf(args, "dns") >= 0))) {
                 try { File.AppendAllText(cmdLog, string.Join("\u001f", args) + "\n"); } catch {}
             }
+            bool isLogin = Array.IndexOf(args, "tunnel") >= 0 && Array.IndexOf(args, "login") >= 0;
+            if (isLogin) {
+                if (cmdLog != "") { try { File.AppendAllText(cmdLog, string.Join("\u001f", args) + "\n"); } catch {} }
+                string mode = Environment.GetEnvironmentVariable("FAKE_LOGIN_MODE") ?? "ok";
+                bool ignoreFlag = Environment.GetEnvironmentVariable("FAKE_IGNORE_ORIGINCERT") == "1";
+                string targetCert = ignoreFlag ? "" : GetOpt(args, "--origincert", Environment.GetEnvironmentVariable("TUNNEL_ORIGIN_CERT") ?? "");
+                if (targetCert == "") {
+                    string home = Environment.GetEnvironmentVariable("USERPROFILE");
+                    if (string.IsNullOrEmpty(home)) home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                    targetCert = Path.Combine(home, ".cloudflared", "cert.pem");
+                }
+                string url = Environment.GetEnvironmentVariable("FAKE_LOGIN_URL") ?? "https://dash.cloudflare.com/argotunnel?aud=&callback=https%3A%2F%2Flogin.cloudflareaccess.org%2Ffake-token-123";
+                if (Environment.GetEnvironmentVariable("FAKE_LOGIN_EVIL_URL") == "1") url = "https://evil.example.com/steal";
+                Console.WriteLine("\u001b[1mPlease open the following URL and log in with your Cloudflare account:\u001b[0m\n\n\u001b[36m" + url + "\u001b[0m\n\nLeave cloudflared running to download the cert automatically.");
+                Console.Out.Flush();
+                if (mode == "slow") {
+                    for (int i = 0; i < 300; i++) Thread.Sleep(200);
+                    return 0;
+                }
+                Thread.Sleep(450);
+                if (mode == "fail") {
+                    Console.Error.WriteLine("Login failed: context canceled by user");
+                    return 1;
+                }
+                string dir = Path.GetDirectoryName(targetCert);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                string body = "MIIB5zCCAY+gAwIBAgIUX7sK5P3N6rZ8mX1vL4qT9wY2pR0wDQYJKoZIhvcNAQELBQAwEjEQMA4GA1UEAwwHdGVzdC1jYTAeFw0yNjAxMDEwMDAwMDBaFw0zNjAxMDEwMDAwMDBaMBIxEDAOBgNVBAMMB3Rlc3QtY2EwgZ8wDQYJKoZIhvcNAQEBBQADgY0AMIGJAoGBAM0K3v8R9xQ2wL5nV7bC3mN6pQ9rT2uY5iO8sD1fG4hJ7kL0zX6cB3nM9vQ2wE5rT8yU1iO4pA7sD0fG3jK6lM9zB2xC5vN8qR1tY4uI7oP0aS3dF6gH9jK2lZ5xC8vB1nM4qW7eR0tY3uI6p9wQ2zX5cB8nM1vA4sD7gJ0lP3==";
+                string pem = "-----BEGIN CERTIFICATE-----\n" + body + "\n-----END CERTIFICATE-----\n-----BEGIN PRIVATE KEY-----\nZmFrZS1wcml2YXRlLWtleS1kbw5vdC1sZWFrLWl0LWludGVzdHM=\n-----END PRIVATE KEY-----\n";
+                File.WriteAllText(targetCert, pem, new UTF8Encoding(false));
+                Console.WriteLine("Successfully downloaded certificate to " + targetCert);
+                return 0;
+            }
             bool isRouteDns = Array.IndexOf(args, "route") >= 0 && Array.IndexOf(args, "dns") >= 0;
             bool isCreate = Array.IndexOf(args, "tunnel") >= 0 && Array.IndexOf(args, "create") >= 0;
             if (isRouteDns) {

@@ -26,7 +26,7 @@ pnpm add cft-studio-dsh
 - 聊天命令 `/cf-tunnel-studio`（如 `status`、`list`、`add app.example.com 8080`、`quick 3000`）
 - Agent 工具 `cf_tunnel_studio`（新增 `detect_local`、`import_local` 本地凭证动作与 `create_tunnel` `source=auto|api|cert`；密钥不经模型传递，高危操作受限）
 - 内置 **MCP stdio Server**（本包根目录 `mcp-server.mjs`，导出子路径 `cft-studio-dsh/mcp`）：Claude Code / Codex / Cursor 等外部 Agent 可直接通过 MCP 或 CLI `--json` 一键操作配置（不内置 AI，外部 Agent 使用自己的模型）。详见「设置与诊断 → 各家 Agent / CLI 一键操作配置」一键复制 MCP 配置。
-- **本地自动检测与已有凭证**：支持无 API Token 时用本机 `cert.pem`（`cloudflared login`）一键建隧道与配 DNS（默认不覆盖已有 DNS），或一键导入 `~/.cloudflared/<TunnelID>.json` 到隔离目录（绝不改动原文件、不返回密钥明文）。
+- **网页一键登录 CF（免 API Token）**：「Cloudflare 授权」顶部点「一键打开网页登录 Cloudflare」自动打开官方授权页，登录并授权域名后自动把 `cert.pem` 下载到本插件隔离目录（三重隔离，绝不覆盖你原有的 `~/.cloudflared/cert.pem`），随后即可一键用本地证书建隧道配 DNS。也支持 CLI `login-web` 与 MCP/Agent 工具 `cf_web_login`。
 
 ## 关联插件快捷导航（DSH 内网穿透控制台 `dsh-tunnel-console`）
 

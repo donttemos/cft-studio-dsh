@@ -89,7 +89,9 @@ pnpm add cft-studio-dsh
 **首次配置**
 
 1. 若系统未安装 `cloudflared`，点击面板顶部「一键安装 cloudflared」（安装到本软件数据目录，无需管理员权限）。
-2. 打开「**Cloudflare 授权**」标签页，填入 API Token（Account ID 可留空自动识别）→「验证并保存」。所需权限：
+2. **授权二选一**：
+   - **方式 A：网页一键登录（推荐，免 API Token）** —— 打开「**Cloudflare 授权**」顶部的「**网页一键登录 Cloudflare（免 API Token）**」卡片，点击「**一键打开网页登录 Cloudflare**」，浏览器会自动打开官方授权页 → 登录后点击你域名旁的「**Authorize（授权）**」→ 软件自动把签发的 `cert.pem` 下载到**本软件自己的数据目录**（三重隔离保护，**绝不覆盖你原有的 `~/.cloudflared/cert.pem`**），登录成功后即可直接用本地证书一键建隧道并自动配 DNS。
+   - **方式 B：API Token** —— 在同一标签页下方填入 API Token（Account ID 可留空自动识别）→「验证并保存」。所需权限：
    - 账户（Account）→ **Cloudflare Tunnel → 编辑**
    - 区域（Zone）→ **DNS → 编辑**
    - 区域（Zone）→ **区域（Zone）→ 读取**
@@ -143,6 +145,11 @@ cf-tunnel quick --port 3000
 
 面板「**Cloudflare 授权**」（未配置 API Token 时自动显示）与「**设置与诊断**」顶部均有「**本地自动检测与已有凭证**」卡片，点击「立即检测」即可只读扫描：
 
+- **网页一键登录流程的安全细节**：
+  - 仅把解析自 `https://dash.cloudflare.com/` 的登录链接用于自动打开浏览器（严格域名白名单，防止伪造链接钓鱼），登录卡片内同时显示可手动点击的「打开登录链接」和「取消登录」按钮。
+  - 后台任务轮询进度、5 分钟超时自动清理；**若你原先已有一张本软件生成的证书，本次登录失败会自动恢复旧证书**，绝不留下空档。
+  - 子进程随本软件关闭/插件卸载自动清理，绝不会留下孤立的登录进程。
+
 - **`cloudflared` 可执行文件**：路径、版本与来源（系统安装或本软件托管目录）。
 - **本地 `cert.pem` 登录证书**（执行过 `cloudflared login` 产生，检查有效期，**不读取私钥内容**）：
   - 没有 API Token 也能一键新建隧道：`cloudflared tunnel --origincert <cert.pem> create --credentials-file <隔离目录>/credentials.json`，凭据直接生成在本软件数据目录，不改动 `~/.cloudflared/config.yml`。
@@ -182,7 +189,7 @@ cf-tunnel quick --port 3000
   command = "node"
   args = ["C:/path/to/mcp-server.mjs", "--data-dir", "C:/Users/you/.cf-tunnel-studio"]
   ```
-- **提供的 16 个 MCP 安全工具**：`status`、`detect_local`、`list_mappings`、`one_click_map`（一句话参数即域名+端口一键建隧道/选隧道、写 DNS、启动并返回公网地址）、`create_tunnel`（`auto`/`cert` 本地凭证模式）、`import_local`（导入本地凭据）、`apply`、`start`、`stop`、`restart`、`quick_tunnel`、`stop_quick_tunnel`、`check_target`、`test_public_url`、`delete_mapping`、`get_logs`。
+- **提供的 17 个 MCP 安全工具**：`status`、`detect_local`、`list_mappings`、`one_click_map`（参数给域名+端口即一键选/建隧道、写 DNS、启动并返回公网地址）、`create_tunnel`（`auto`/`cert` 本地凭证模式）、`cf_web_login`（Agent 发起网页登录拿到 `loginUrl` 交给用户授权，再轮询状态）、`import_local`（导入本地凭据）、`apply`、`start`、`stop`、`restart`、`quick_tunnel`、`stop_quick_tunnel`、`check_target`、`test_public_url`、`delete_mapping`、`get_logs`。
 - **MCP 权限与密钥边界**：
   - 工具参数**不含** `apiToken` / `tunnelToken` 等密钥字段，也不会返回 `TunnelSecret` 或私钥；
   - 绝不覆盖冲突 DNS（`allowDnsOverwrite: false`）；`import_local` 只能读 `.cloudflared` 目录下的凭据 `.json`；
@@ -194,6 +201,10 @@ cf-tunnel quick --port 3000
 独立版解压目录下的 `cf-tunnel.cmd`（源码下为 `node src/cli.mjs`）：
 
 ```bash
+# 网页一键登录 Cloudflare（自动打开官方网页签发本地证书；远程/无界面环境用 --no-open 只输出链接）
+cf-tunnel login-web --json
+cf-tunnel login-web --no-open --json
+
 # 本地自动检测（只读）
 cf-tunnel detect --json
 
@@ -249,7 +260,7 @@ cf-tunnel agent-info --json
 环境要求：Node.js ≥ 20.11（推荐 22），Windows 下编译托盘 EXE 使用系统自带 `.NET Framework` 的 `csc.exe`（无需 Visual Studio）。核心运行时**零第三方 npm 依赖**。
 
 ```bash
-npm test                      # 68 项单元/集成/回归测试（假 cloudflared + 本地模拟 CF API，绝不触碰真实进程）
+npm test                      # 81 项单元/集成/回归测试（假 cloudflared + 本地模拟 CF API，绝不触碰真实进程）
 npm run build                 # 同步核心、生成 client.js（原子写入）、编译托盘 EXE、组装独立目录
 npm run verify:ui             # 无头 Edge 真实浏览器 + DSH Host/Client 全链路验证
 npm run verify:tray           # 独立托盘 EXE 端到端验证（单实例、看门狗自愈等）

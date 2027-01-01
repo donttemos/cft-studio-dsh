@@ -74,6 +74,8 @@ export function createDispatcher(engine, { allowShutdown = false, onShutdown = n
     detectLocalEnvironment: p => engine.detectLocalEnvironment(p),
     importLocalCredential: (p, ctx) => engine.importLocalCredential(p, ctx),
     getAgentIntegration: () => buildAgentIntegrationBundle({ dataDir: engine.dataDir }),
+    startCloudflareLogin: (p, ctx) => engine.startCloudflareLogin(p),
+    cancelCloudflareLogin: p => engine.cancelCloudflareLogin(p),
 
     installBinary: (p, ctx) => {
       if (ctx.source === 'tool') throw new Error('下载并安装可执行文件需要用户本人在界面确认操作，请引导用户在管理面板点击「安装 cloudflared」。')

@@ -549,6 +549,20 @@ try {
   assert(true, '设置与诊断页渲染「本地自动检测与已有凭证」与「Agent/CLI 一键接入（MCP 配置）」卡片')
   report.screenshots.push(await browser.screenshot('dsh-local-detect-mcp-panel.png'))
 
+  // Cloudflare web login card renders on 授权 tab with enabled primary button (not clicked to avoid opening real browser)
+  await browser.evaluate(`(() => {
+    const tabs = Array.from(document.querySelectorAll('.cfts-tab'))
+    const t = tabs.find(b => (b.textContent || '').includes('Cloudflare 授权')) || tabs[3]
+    if (t) t.click()
+    return true
+  })()`)
+  await browser.waitFor(`document.querySelector('[data-cf-web-login]') && document.querySelector('[data-cf-web-login]').innerText.includes('一键打开网页登录 Cloudflare')`, 10000, 'Cloudflare 网页一键登录卡片渲染')
+  const loginBtnEnabled = await browser.evaluate(`(() => {
+    const b = Array.from(document.querySelectorAll('[data-cf-web-login] button')).find(x => (x.textContent || '').includes('一键打开网页登录'))
+    return Boolean(b && !b.disabled)
+  })()`)
+  assert(loginBtnEnabled, '网页一键登录按钮渲染且可点击（浏览器自动化中不实际触发）')
+
   // Verify summary view mode renders compact hint rather than full console
   const summaryOk = await browser.evaluate(`(() => {
     const reg = window.__slotRegs.find(r => r.meta.name === 'plugins.bundle.config')

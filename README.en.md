@@ -100,6 +100,16 @@ cf-tunnel quick --port 3000
 
 **This app does NOT call any LLM itself.** Instead, external Agents (Claude Code, Codex, Cursor, Gemini CLI, etc.) bring their own models and drive CF Tunnel Studio through standard MCP stdio, CLI `--json`, DSH's `cf_tunnel_studio` tool, or the local HTTP API.
 
+### One-click web login to Cloudflare (no API Token needed)
+At the very top of **Cloudflare 授权 (Cloudflare Auth)** is the **「一键打开网页登录 Cloudflare」** card (also reachable from the **本地自动检测** card via **网页一键登录 CF**):
+
+1. Click it — the app runs `cloudflared tunnel login` in a managed background job and opens Cloudflare's official authorization page (`https://dash.cloudflare.com/argotunnel...`) in your default browser.
+2. Sign in on the webpage and click **Authorize** next to your domain.
+3. The downloaded `cert.pem` is written into **this app's isolated folder** (`<dataDir>/cloudflare-login/cert.pem`) using **triple isolation** (`--origincert` flag + `TUNNEL_ORIGIN_CERT` env + redirected child `USERPROFILE`/`HOME`), so **your existing `~/.cloudflared/cert.pem` is NEVER overwritten**.
+- Only `https://dash.cloudflare.com/` URLs are accepted/opened (anti-phishing allowlist; ANSI color codes stripped when parsing).
+- Includes a Cancel button, 5-minute timeout cleanup, rollback of the previous working cert on failure, and automatic child cleanup on exit.
+- CLI equivalent: `cf-tunnel login-web --json` (use `--no-open` on headless machines to get the URL in JSON and open it yourself).
+
 ### Local auto-detection & existing local credentials
 - **Read-only scan** in **Cloudflare 授权** (shown automatically when no API Token is configured) and at the top of **设置与诊断 (Settings & Diagnostics)**:
   - `cloudflared` binary path and version.
@@ -128,7 +138,7 @@ Open **设置与诊断 → 各家 Agent / CLI 一键操作配置** to copy ready
   command = "node"
   args = ["C:/path/to/mcp-server.mjs"]
   ```
-- **16 safe MCP tools**: `status`, `detect_local`, `list_mappings`, `one_click_map` (domain + port → auto pick/create tunnel, DNS, start, returns `publicUrl`), `create_tunnel`, `import_local`, `apply`, `start`, `stop`, `restart`, `quick_tunnel`, `stop_quick_tunnel`, `check_target`, `test_public_url`, `delete_mapping`, `get_logs`.
+- **17 safe MCP tools**: `status`, `detect_local`, `list_mappings`, `one_click_map` (domain + port → auto pick/create tunnel, DNS, start, returns `publicUrl`), `create_tunnel`, `cf_web_login` (start/status/cancel web login so an Agent can hand `loginUrl` to the user and poll), `import_local`, `apply`, `start`, `stop`, `restart`, `quick_tunnel`, `stop_quick_tunnel`, `check_target`, `test_public_url`, `delete_mapping`, `get_logs`.
 - **Security**: no secret fields in any tool schema or response, never overwrites conflicting DNS, cannot install binaries, change autostart, delete remote Cloudflare tunnels, or shut down the host. When run inside DSH's Electron runtime, `agent-info` automatically includes `env: { ELECTRON_RUN_AS_NODE: "1" }`.
 
 ### B. CLI (machine-readable `--json`)

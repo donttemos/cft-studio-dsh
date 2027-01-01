@@ -125,6 +125,18 @@ export function createToolExecutor(engine) {
         const r = await call('createTunnel', { source: src, name: args.name || undefined, protocol: args.protocol || undefined, autoStart: false, start: false, apply: false })
         return { profile: r.profile, authMethod: r.authMethod || r.profile?.authSource || 'api', warnings: r.warnings || [] }
       }
+      case 'cf_web_login': {
+        const sub = String(args.action || 'start').trim().toLowerCase()
+        if (sub === 'status') {
+          if (!args.jobId) throw new Error('cf_web_login status 需要 jobId')
+          return call('getJob', { jobId: args.jobId })
+        }
+        if (sub === 'cancel') {
+          if (!args.jobId) throw new Error('cf_web_login cancel 需要 jobId')
+          return call('cancelCloudflareLogin', { jobId: args.jobId })
+        }
+        return call('startCloudflareLogin', { autoOpenBrowser: args.autoOpen !== false })
+      }
       case 'import_local': {
         if (!args.credentialFile) throw new Error('import_local 需要 credentialFile（来自 detect_local 结果中的 file 字段）')
         const r = await call('importLocalCredential', {

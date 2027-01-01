@@ -263,7 +263,7 @@ export async function apply(ctx, config = {}) {
       'status', 'list_mappings', 'upsert_mapping', 'delete_mapping', 'apply',
       'start', 'stop', 'restart', 'create_tunnel', 'quick_tunnel', 'stop_quick_tunnel',
       'check_target', 'test_public_url', 'get_logs', 'export_diagnostics',
-      'detect_local', 'import_local',
+      'detect_local', 'import_local', 'cf_web_login',
     ]
 
     const compactForModel = (action, res) => {
@@ -304,6 +304,19 @@ export async function apply(ctx, config = {}) {
           capabilities: clean.capabilities,
           preferredNewTunnelSource: clean.preferredNewTunnelSource,
           hint: clean.hint,
+        }
+      }
+      if (action === 'cf_web_login' && clean) {
+        const j = clean.job || clean
+        return {
+          jobId: j.id || clean.jobId || '',
+          done: Boolean(j.done),
+          percent: j.percent || 0,
+          message: j.message || '',
+          error: j.error || '',
+          loginUrl: clean.loginUrl || j.loginUrl || '',
+          result: j.result || null,
+          hint: j.done && !j.error ? '网页登录已完成，可使用 create_tunnel(source=cert) 或 upsert_mapping 继续操作' : (j.loginUrl ? '请将 loginUrl 发给用户在浏览器中完成 Cloudflare 授权，然后用 loginStep=status（profileId 传 jobId）轮询' : '正在生成登录链接，请用 loginStep=status 稍后查询'),
         }
       }
       if (action === 'import_local' && clean) {
@@ -347,6 +360,7 @@ export async function apply(ctx, config = {}) {
           name: { type: 'string', description: 'create_tunnel 时的隧道名称' },
           source: { type: 'string', enum: ['auto', 'api', 'cert'], description: 'create_tunnel 隧道创建来源：auto=优先已存 API Token、其次本地 cert.pem；cert=仅用本地 cert.pem' },
           credentialFile: { type: 'string', description: 'import_local 时的本地凭据文件名（~/.cloudflared 下的 <TunnelID>.json，先通过 detect_local 获取）' },
+          loginStep: { type: 'string', enum: ['start', 'status', 'cancel'], description: 'cf_web_login 子操作：start 启动网页登录并返回 loginUrl，status 用 profileId 传 jobId 查进度，cancel 取消' },
           withConfig: { type: 'boolean', description: 'import_local 是否同时导入本机 config.yml 对应规则（默认 true）' },
           protocol: { type: 'string', enum: ['http2', 'quic', 'auto'], description: '隧道传输协议，默认 http2' },
           host: { type: 'string', description: 'check_target 的目标 IP（配合 targetPort）' },
@@ -363,7 +377,7 @@ export async function apply(ctx, config = {}) {
         },
       },
       timeoutMs: 120000,
-      isConcurrencySafe: args => ['status', 'list_mappings', 'check_target', 'test_public_url', 'get_logs'].includes(args?.action),
+      isConcurrencySafe: args => ['status', 'list_mappings', 'detect_local', 'check_target', 'test_public_url', 'get_logs'].includes(args?.action) || (args?.action === 'cf_web_login' && args?.loginStep === 'status'),
       async execute(args, exec) {
         void exec
         const a = String(args?.action || '').trim()
@@ -413,6 +427,13 @@ export async function apply(ctx, config = {}) {
             action = 'importLocalCredential'
             params = { credentialFile: args.credentialFile, name: args.name || '', withConfig: args.withConfig !== false, apply: args.apply !== false, start: Boolean(args.startIfStopped) }
             break
+          case 'cf_web_login': {
+            const step = String(args.loginStep || 'start').toLowerCase()
+            if (step === 'status') { action = 'getJob'; params = { jobId: args.profileId || args.name || '' } }
+            else if (step === 'cancel') { action = 'cancelCloudflareLogin'; params = { jobId: args.profileId || args.name || '' } }
+            else { action = 'startCloudflareLogin'; params = { autoOpenBrowser: false } }
+            break
+          }
           case 'quick_tunnel':
             action = 'startQuickTunnel'; params = { targetPort: args.targetPort, targetHost: args.targetHost || '127.0.0.1', scheme: args.scheme === 'https' ? 'https' : 'http' }; break
           case 'stop_quick_tunnel':
