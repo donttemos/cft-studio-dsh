@@ -134,6 +134,8 @@ public class FakeCloudflared {
                 if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
                 string jsonCred = "{\n  \"AccountTag\": \"acc-local-cert-001\",\n  \"TunnelID\": \"" + tid + "\",\n  \"TunnelName\": \"" + tName + "\",\n  \"TunnelSecret\": \"" + b64 + "\"\n}\n";
                 File.WriteAllText(credFile, jsonCred, Encoding.UTF8);
+                // Match real cloudflared behavior on Windows: credentials.json is marked ReadOnly after creation.
+                try { File.SetAttributes(credFile, File.GetAttributes(credFile) | FileAttributes.ReadOnly); } catch {}
                 string safeCf = credFile.Replace("\\", "\\\\");
                 Console.WriteLine("{\"id\":\"" + tid + "\",\"name\":\"" + tName + "\",\"credentials_file\":\"" + safeCf + "\"}");
                 return 0;

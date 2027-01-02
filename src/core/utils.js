@@ -32,14 +32,56 @@ export function readJsonFileSync(file, fallback = null) {
   }
 }
 
+export function clearReadOnlyFileSync(file) {
+  try { fs.chmodSync(file, 0o666) } catch {}
+}
+
+/**
+ * Synchronous small backoff for atomic-rename retries on Windows.
+ * Windows Defender / cloudflared ReadOnly attributes or transient handles can briefly lock a file.
+ */
+function sleepSyncMs(ms) {
+  try {
+    const sab = new SharedArrayBuffer(4)
+    Atomics.wait(new Int32Array(sab), 0, 0, ms)
+  } catch {
+    const end = Date.now() + ms
+    while (Date.now() < end) {}
+  }
+}
+
 export function writeFileAtomicSync(file, content, options = 'utf8') {
   fs.mkdirSync(dirname(file), { recursive: true })
   const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
   try {
     fs.writeFileSync(tmp, content, options)
-    fs.renameSync(tmp, file)
+    // Windows: files written by cloudflared (e.g. credentials.json) carry the ReadOnly attribute.
+    // renameSync over a ReadOnly target throws EPERM on Windows — clear it before renaming.
+    if (fs.existsSync(file)) clearReadOnlyFileSync(file)
+
+    let lastErr = null
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      try {
+        fs.renameSync(tmp, file)
+        lastErr = null
+        break
+      } catch (err) {
+        lastErr = err
+        const code = err && err.code
+        if (!['EPERM', 'EACCES', 'EBUSY'].includes(code) || attempt === 5) throw err
+        // Clear read-only bit and remove the locked old file (fs.rmSync force handles ReadOnly in Node/libuv), then retry.
+        try {
+          if (fs.existsSync(file)) {
+            clearReadOnlyFileSync(file)
+            fs.rmSync(file, { force: true })
+          }
+        } catch {}
+        sleepSyncMs(60 * attempt)
+      }
+    }
+    if (lastErr) throw lastErr
   } finally {
-    try { if (fs.existsSync(tmp)) fs.rmSync(tmp, { force: true }) } catch {}
+    try { if (fs.existsSync(tmp)) { clearReadOnlyFileSync(tmp); fs.rmSync(tmp, { force: true }) } } catch {}
   }
 }
 

@@ -30,15 +30,15 @@
   "screenshots": [
     {
       "file": "C:\\Users\\29840\\Documents\\deepseek-harness\\default-workspace\\cf-tunnel-studio\\build\\verification\\standalone-mappings-light.png",
-      "bytes": 38425
+      "bytes": 38437
     },
     {
       "file": "C:\\Users\\29840\\Documents\\deepseek-harness\\default-workspace\\cf-tunnel-studio\\build\\verification\\standalone-tunnels.png",
-      "bytes": 32298
+      "bytes": 31961
     },
     {
       "file": "C:\\Users\\29840\\Documents\\deepseek-harness\\default-workspace\\cf-tunnel-studio\\build\\verification\\standalone-settings-dark.png",
-      "bytes": 33376
+      "bytes": 33495
     },
     {
       "file": "C:\\Users\\29840\\Documents\\deepseek-harness\\default-workspace\\cf-tunnel-studio\\build\\verification\\standalone-mobile-390px.png",
@@ -46,11 +46,11 @@
     },
     {
       "file": "C:\\Users\\29840\\Documents\\deepseek-harness\\default-workspace\\cf-tunnel-studio\\build\\verification\\dsh-plugin-panel-dark-tokens.png",
-      "bytes": 46807
+      "bytes": 46806
     },
     {
       "file": "C:\\Users\\29840\\Documents\\deepseek-harness\\default-workspace\\cf-tunnel-studio\\build\\verification\\dsh-local-detect-mcp-panel.png",
-      "bytes": 43514
+      "bytes": 43548
     }
   ],
   "exceptions": [],

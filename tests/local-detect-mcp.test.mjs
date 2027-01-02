@@ -179,6 +179,60 @@ test('without API Token, local cert.pem mode creates tunnel via --origincert and
   assert.deepEqual(hashDirFiles(ws.cfDir), ws.beforeHashes, 'user ~/.cloudflared/config.yml and cert.pem untouched')
 })
 
+/**
+ * Integration test mirroring the real Administrator machine bug:
+ * cloudflared marks credentials.json ReadOnly, then our code rewrites it via writeFileAtomicSync -> renameSync.
+ * Without clearing the ReadOnly attribute Windows throws EPERM (or leaves .tmp files behind).
+ */
+test('writeFileAtomicSync and writeCredentialsFile overwrite Windows ReadOnly target (as set by cloudflared) without EPERM or leftover .tmp files', async t => {
+  const { writeFileAtomicSync } = await import('../src/core/utils.js')
+  const ws = makeWorkspace(t)
+  const engine = await makeEngine(ws)
+  t.after(async () => { await engine.dispose({ keepTunnels: false }) })
+
+  // 1. Low-level writeFileAtomicSync over an existing ReadOnly file.
+  const target = path.join(ws.dataDir, 'credentials.json')
+  fs.writeFileSync(target, '{"old":true}\n', 'utf8')
+  fs.chmodSync(target, 0o444)
+  writeFileAtomicSync(target, '{"new":123}\n', 'utf8')
+  assert.deepEqual(JSON.parse(fs.readFileSync(target, 'utf8')), { new: 123 })
+  writeFileAtomicSync(target, '{"again":456}\n', 'utf8')
+  assert.deepEqual(JSON.parse(fs.readFileSync(target, 'utf8')), { again: 456 })
+
+  // 2. writeCredentialsFile when cloudflared itself wrote ReadOnly credentials.json first (simulated by fake create + engine write).
+  // Use writeCredentialsFile twice: once initial, then externally mark ReadOnly (simulating cloudflared replacing it), then rewrite.
+  const pId = 'tun_ro_test_123'
+  const cred1 = await engine.writeCredentialsFile(pId, { accountId: 'acc1', tunnelId: UUID_A, tunnelName: 'ro-test', secretB64: Buffer.from('1'.repeat(32)).toString('base64') })
+  fs.chmodSync(cred1, 0o444)
+  if (process.platform === 'win32') {
+    const attrs = execFileSync('attrib.exe', [cred1], { encoding: 'utf8' }).trim()
+    assert.ok(attrs.slice(0, 25).includes('R'), 'test pre-condition: attrib ReadOnly attribute R is set on Windows (flags col before path)')
+  }
+  await assert.doesNotReject(() => engine.writeCredentialsFile(pId, {
+    accountId: 'acc2', tunnelId: UUID_A, tunnelName: 'ro-test', secretB64: Buffer.from('2'.repeat(32)).toString('base64'),
+  }), 'writeCredentialsFile must clear ReadOnly attribute instead of failing with EPERM')
+  const after = JSON.parse(fs.readFileSync(cred1, 'utf8'))
+  assert.equal(after.AccountTag, 'acc2')
+  // Subsequent direct fs.writeFileSync proves file is not ReadOnly any more.
+  assert.doesNotThrow(() => fs.appendFileSync(cred1, '', 'utf8'))
+
+  const filesInDir = fs.readdirSync(path.dirname(cred1))
+  const leftoverTmp = filesInDir.filter(f => f.endsWith('.tmp'))
+  assert.equal(leftoverTmp.length, 0, 'no orphaned .tmp files left behind')
+})
+
+test('writeFileAtomicSync over ReadOnly generic file leaves no tmp files on failure or success', async t => {
+  clearCfEnv()
+  const ws = makeWorkspace(t)
+  const { writeFileAtomicSync } = await import('../src/core/utils.js')
+  const p = path.join(ws.dataDir, 'state-readonly-test.json')
+  writeFileAtomicSync(p, 'first', 'utf8')
+  fs.chmodSync(p, 0o444)
+  writeFileAtomicSync(p, 'second', 'utf8')
+  assert.equal(fs.readFileSync(p, 'utf8'), 'second')
+  assert.equal(fs.readdirSync(ws.dataDir).filter(n => n.endsWith('.tmp')).length, 0)
+})
+
 test('cert.pem route dns refuses to overwrite conflicting DNS unless explicitly confirmed', async t => {
   clearCfEnv()
   const ws = makeWorkspace(t)

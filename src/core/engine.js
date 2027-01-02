@@ -55,6 +55,7 @@ import {
   withFileLock,
   writeFileAtomicSync,
   writeJsonAtomicSync,
+  clearReadOnlyFileSync,
 } from './utils.js'
 import {
   autostartFilePath,
@@ -423,6 +424,8 @@ export class TunnelEngine {
     const dir = this.runtimeDirForProfile(profileId)
     fs.mkdirSync(dir, { recursive: true })
     const file = join(dir, 'credentials.json')
+    // cloudflared itself marks credentials.json as Windows ReadOnly when creating tunnels; clear before overwrite.
+    if (fs.existsSync(file)) clearReadOnlyFileSync(file)
     writeJsonAtomicSync(file, {
       AccountTag: accountId,
       TunnelID: tunnelId,
@@ -430,6 +433,8 @@ export class TunnelEngine {
       TunnelSecret: secretB64,
     })
     await secureFilePermissions(file)
+    // Ensure ReadOnly attribute stays off so future atomic rewrites never hit EPERM (icacls ACL still restricts access).
+    clearReadOnlyFileSync(file)
     return file
   }
 
@@ -553,6 +558,7 @@ export class TunnelEngine {
     const prevCert = `${targetCert}.prev`
     try { if (fs.existsSync(prevCert)) fs.rmSync(prevCert, { force: true }) } catch {}
     if (fs.existsSync(targetCert)) {
+      try { clearReadOnlyFileSync(prevCert); if (fs.existsSync(prevCert)) fs.rmSync(prevCert, { force: true }) } catch {}
       try { fs.renameSync(targetCert, prevCert) } catch {}
     }
 
@@ -562,8 +568,9 @@ export class TunnelEngine {
       try {
         // On ANY failed/cancelled login, restore last-known-good cert over any partial/bad output.
         if (fs.existsSync(prevCert)) {
-          try { fs.rmSync(targetCert, { force: true }) } catch {}
+          try { clearReadOnlyFileSync(targetCert); fs.rmSync(targetCert, { force: true }) } catch {}
           fs.renameSync(prevCert, targetCert)
+          clearReadOnlyFileSync(targetCert)
         }
       } catch {}
     }
@@ -668,7 +675,8 @@ export class TunnelEngine {
               if (!certCheck.ok) {
                 throw new Error(`下载的证书格式校验未通过（${certCheck.reason || '格式不匹配'}）`)
               }
-              if (certPath !== targetCert) fs.copyFileSync(certPath, targetCert)
+              if (certPath !== targetCert) { clearReadOnlyFileSync(targetCert); fs.copyFileSync(certPath, targetCert) }
+              clearReadOnlyFileSync(targetCert)
               await secureFilePermissions(targetCert)
               try { if (fs.existsSync(prevCert)) fs.rmSync(prevCert, { force: true }) } catch {}
               progress({ percent: 100, step: 'done', message: '已完成网页登录' })

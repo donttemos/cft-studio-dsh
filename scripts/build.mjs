@@ -19,6 +19,7 @@ function ensureDir(p) {
 function writeFileAtomic(file, content) {
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`
   fs.writeFileSync(tmp, content)
+  try { if (fs.existsSync(file)) fs.chmodSync(file, 0o666) } catch {}
   fs.renameSync(tmp, file)
 }
 
@@ -29,6 +30,7 @@ function copyDirFiles(srcDir, destDir, filter = () => true) {
     const target = path.join(destDir, ent.name)
     const tmp = `${target}.${process.pid}.${Date.now()}.tmp`
     fs.copyFileSync(path.join(srcDir, ent.name), tmp)
+    try { if (fs.existsSync(target)) fs.chmodSync(target, 0o666) } catch {}
     fs.renameSync(tmp, target)
   }
 }

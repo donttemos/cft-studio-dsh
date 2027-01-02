@@ -5,7 +5,7 @@
 > 以 **Cloudflare Tunnel** 为通道，把**公网域名**灵活映射到**指定本地端口（或局域网设备端口）**的内网穿透管理工具。
 > 同一套核心引擎，两种交付形态：**DSH 插件（npm 包名 `cft-studio-dsh`）** 与 **Windows 独立软件（托盘常驻 + 浏览器管理台 + CLI，内置 Node 运行时免配置）**。
 >
-> 当前版本：**v1.1.2**（完整更新历史见 [CHANGELOG.md](./CHANGELOG.md)）
+> 当前版本：**v1.1.3**（完整更新历史见 [CHANGELOG.md](./CHANGELOG.md)）
 
 [![npm version](https://img.shields.io/npm/v/cft-studio-dsh?label=npm%3A%20cft-studio-dsh)](https://www.npmjs.com/package/cft-studio-dsh)
 [![GitHub release](https://img.shields.io/github/v/release/donttemos/cft-studio-dsh)](https://github.com/donttemos/cft-studio-dsh/releases)
@@ -38,7 +38,7 @@
 | 形态 | 适合场景 | 运行方式与入口 | 获取方式 |
 | --- | --- | --- | --- |
 | **DSH 插件**（npm：`cft-studio-dsh`） | 日常使用 DSH，希望直接在 DSH 内管理穿透、让 Agent 用工具查询/增删映射 | 左侧导航「**CF 穿透**」图标（一级完整面板）、**设置 → CF Tunnel Studio（端口穿透）**、插件详情页管理区块、`/cf-tunnel-studio` 聊天命令、Agent 工具 `cf_tunnel_studio` | npm 包名 **`cft-studio-dsh`**（`packages/dsh-plugin/` 即对应源码目录） |
-| **独立软件**（Windows 便携版） | 不开 DSH 也想穿透、想让穿透随 Windows 登录常驻后台、需要纯命令行批量操作 | 解压 ZIP → 双击 `CfTunnelStudio.exe` → 右下角托盘图标 →「打开管理控制台」（浏览器打开 `127.0.0.1` 随机回环端口）或运行 `cf-tunnel.cmd` | [GitHub Releases 下载](https://github.com/donttemos/cft-studio-dsh/releases/latest)（`cf-tunnel-studio-standalone-v1.1.2-win-x64.zip`，内置 `node.exe`） |
+| **独立软件**（Windows 便携版） | 不开 DSH 也想穿透、想让穿透随 Windows 登录常驻后台、需要纯命令行批量操作 | 解压 ZIP → 双击 `CfTunnelStudio.exe` → 右下角托盘图标 →「打开管理控制台」（浏览器打开 `127.0.0.1` 随机回环端口）或运行 `cf-tunnel.cmd` | [GitHub Releases 下载](https://github.com/donttemos/cft-studio-dsh/releases/latest)（`cf-tunnel-studio-standalone-v1.1.3-win-x64.zip`，内置 `node.exe`） |
 
 **两种形态共享同一套核心与数据：**
 - 默认共用数据目录 `~/.cf-tunnel-studio`（Windows 即 `%USERPROFILE%\.cf-tunnel-studio`）。在 DSH 插件里配的域名映射，打开独立软件就能看到并继续操作，反之亦然。
@@ -85,7 +85,7 @@ pnpm add cft-studio-dsh
 
 **方式 2：从 GitHub Release 或本地源码安装**
 
-- 下载 Release 中的 `cft-studio-dsh-1.1.2.tgz`（或本仓库打包生成的同名 `.tgz`），通过插件管理器安装；
+- 下载 Release 中的 `cft-studio-dsh-1.1.3.tgz`（或本仓库打包生成的同名 `.tgz`），通过插件管理器安装；
 - 或在「插件 → 添加插件 → 本地目录」选择 `packages/dsh-plugin` 目录。
 
 **首次配置**
@@ -112,7 +112,7 @@ Agent 工具名为 `cf_tunnel_studio`，支持查询状态、增删/启停映射
 
 ### B. Windows 独立软件
 
-1. 从 [GitHub Releases](https://github.com/donttemos/cft-studio-dsh/releases/latest) 下载 `cf-tunnel-studio-standalone-v1.1.2-win-x64.zip`，解压到普通目录（例如 `D:\Tools\cf-tunnel-studio`，避免 `C:\Program Files` 写权限限制）。
+1. 从 [GitHub Releases](https://github.com/donttemos/cft-studio-dsh/releases/latest) 下载 `cf-tunnel-studio-standalone-v1.1.3-win-x64.zip`，解压到普通目录（例如 `D:\Tools\cf-tunnel-studio`，避免 `C:\Program Files` 写权限限制）。
 2. 双击 `CfTunnelStudio.exe`（或 `启动CF-Tunnel-Studio.cmd`），右下角出现蓝色云朵托盘图标。
 3. 双击托盘图标或右键「打开管理控制台」即可在浏览器打开管理台（自动附带会话密钥；若手动访问，密钥位于 `%USERPROFILE%\.cf-tunnel-studio\runtime.json` 的 `key` 字段）。
 4. 托盘菜单支持：启动/停止全部隧道、开关开机自动启动、「退出（隧道保持后台运行）」、「退出并停止全部隧道」（点击退出后托盘与后端均会彻底关闭并释放互斥锁，不会残留小图标）。
@@ -243,7 +243,7 @@ cf-tunnel agent-info --json
   cf-tunnel update-download --json
 
   # 下载指定 Release 中的资产（先用 update-check 查看文件名）
-  cf-tunnel update-download --asset cft-studio-dsh-1.1.2.tgz --json
+  cf-tunnel update-download --asset cft-studio-dsh-1.1.3.tgz --json
   ```
   MCP 工具提供 **`check_update`** 和 **`download_update`**（同步等待下载与校验完成并返回本地路径），DSH 的 `cf_tunnel_studio` 工具同样新增了这两个动作。所有下载操作都不会自动执行更新文件。
 
@@ -287,7 +287,7 @@ cf-tunnel agent-info --json
 环境要求：Node.js ≥ 20.11（推荐 22），Windows 下编译托盘 EXE 使用系统自带 `.NET Framework` 的 `csc.exe`（无需 Visual Studio）。核心运行时**零第三方 npm 依赖**。
 
 ```bash
-npm test                      # 91 项单元/集成/回归测试（假 cloudflared + 本地模拟 CF API，绝不触碰真实进程）
+npm test                      # 93 项单元/集成/回归测试（假 cloudflared + 本地模拟 CF API，绝不触碰真实进程）
 npm run build                 # 同步核心、生成 client.js（原子写入）、编译托盘 EXE、组装独立目录
 npm run verify:ui             # 无头 Edge 真实浏览器 + DSH Host/Client 全链路验证
 npm run verify:tray           # 独立托盘 EXE 端到端验证（单实例、看门狗自愈等）
@@ -313,7 +313,13 @@ cft-studio-dsh/
 
 完整版本历史见 [CHANGELOG.md](./CHANGELOG.md)。
 
-### v1.1.2（当前版本 · 热修复）
+### v1.1.3（当前版本 · 热修复）
+
+- **修复覆盖带 Windows 只读属性的 `credentials.json` 报 `EPERM: operation not permitted, rename ...credentials.json.<pid>.<hex>.tmp`**：真实 `cloudflared tunnel create` 写出凭据文件后会设置 Windows **只读（ReadOnly）属性**，而 Windows 上 `fs.renameSync` 不允许直接覆盖只读目标文件。
+  - `writeFileAtomicSync` 现在在 `renameSync` 前主动清除目标文件的只读属性，并对 `EPERM`/`EACCES`/`EBUSY` 内置最多 5 次退避重试（重试时配合强制清除只读后移除旧文件再原子改名）；`finally` 中彻底清理残留 `.tmp` 文件。
+  - `writeCredentialsFile` 在写入前后都会清除只读属性（ACL 权限收紧不变，文件仍可后续正常更新）；登录时的 `cert.pem` 备份/回滚与复制路径同样清理只读属性，防止后续覆盖再遇 `EPERM`。
+
+### v1.1.2（热修复）
 
 - **修复本地证书建隧道报 `open ...\bootstrap-command.yml: The system cannot find the file specified`**：之前为了防止 cloudflared 读取用户默认 `~/.cloudflared/config.yml`，把 `--config` 指到了一个未先落盘的隔离文件路径，而真实 `cloudflared` 只要显式指定 `--config` 就强制要求文件存在。现在运行 `tunnel create` 与 `route dns` 前都会先原子写入有效的最小 YAML 引导配置文件（保持隔离不碰用户配置），测试假程序也同步补齐了 `--config` 不存在即报错的真实行为。
 - **修复任务栏托盘小图标点「退出」后应用不退出**：原 `ExitApplicationCleanly` 先设置了 `exiting = true` 再调用 `RunOnUiThread`，而 `RunOnUiThread` 第一行因 `exiting` 为 true 直接返回，导致 `ExitThread()`/`Application.Exit()` 根本没执行，托盘和后端后端停止后宿主进程变「幽灵图标」常驻。

@@ -6,6 +6,16 @@
 
 ## 中文更新日志
 
+### v1.1.3（2027-01-02，热修复）
+
+- **修复覆盖只读 `credentials.json` 时 `fs.renameSync` 报 `EPERM`**（用户提供精确根因定位：真实 `cloudflared` 写凭据时设置了 Windows `ReadOnly` 属性，ACL 权限正常但 Windows 禁止 `renameSync` 覆盖只读目标文件，报错临时文件名形如 `credentials.json.<pid>.<hex>.tmp`）。
+  - 修复前在本机 Windows 用 `chmodSync(0o444)` 精确复现了同样的 `EPERM`。
+  - `utils.js` `writeFileAtomicSync`：改名前先调用 `clearReadOnlyFileSync`（`chmodSync(0o666)`）清除目标只读属性；遇 `EPERM`/`EACCES`/`EBUSY` 最多重试 5 次（递增退避，重试时强制清只读并移除旧文件再改名）；`finally` 确保清理 `.tmp` 临时文件不残留。
+  - `engine.js` `writeCredentialsFile`：写入前与 `secureFilePermissions`（icacls ACL 限权）后均清除只读属性，确保后续重命名/写入不会 EPERM；网页登录证书的备份、回滚与复制路径同样清除只读属性（含复制时继承只读属性的场景）。
+  - 测试假 `cloudflared` 的 `create` 现在也真实设置 `FileAttributes.ReadOnly`，贴近官方行为；新增 2 组 Windows 只读文件原子覆盖测试（含 `attrib` 属性列含 `R` 的前置核验、无 `.tmp` 残留断言）。全量 **93 / 93 通过**。
+
+---
+
 ### v1.1.2（2027-01-01，热修复）
 
 - **修复任务栏托盘图标点「退出」后应用不退出**：
@@ -81,6 +91,13 @@
 ---
 
 ## English Changelog
+
+### v1.1.3 (2027-01-02, hotfix)
+
+- **Fixed `EPERM` on `fs.renameSync` overwriting a ReadOnly `credentials.json`** (temp name `credentials.json.<pid>.<hex>.tmp`): `cloudflared` marks credentials files with Windows `ReadOnly`, which blocks overwrite-rename regardless of Full Control ACL.
+- `writeFileAtomicSync` now clears ReadOnly on the target before renaming, retries `EPERM`/`EACCES`/`EBUSY` up to 5 times with backoff (forcibly removing the read-only target on retry), and cleans up `.tmp` files. `writeCredentialsFile` and cert backup/rollback/copy paths also clear ReadOnly (ACL restrictions still applied). Fake `cloudflared` `create` now marks credentials ReadOnly like real cloudflared; 2 new Windows ReadOnly overwrite regression tests added (93/93 pass).
+
+---
 
 ### v1.1.2 (2027-01-01, hotfix)
 
